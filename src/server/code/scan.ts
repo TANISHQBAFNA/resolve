@@ -1,20 +1,21 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { applyVanilla, emptyCodeCatalog, openComponentSource } from "@/adapters/vanilla/read";
-import { parseDsId } from "@/core/rules/dsId";
-import { STORE_DIRS } from "../../core/read/overlayFile.ts";
+import { STORE_DIRS } from "../../core/query/overlayFile.ts";
 import type { ResolveConfig } from "../mode.ts";
+import type { MdilFacts } from "../codeFacts.ts";
+import { providerCatalog, usesMdil } from "./provider.ts";
 import { normHex, parseCss, selectorClasses, varRefs } from "./css.ts";
 import { parseHtml } from "./html.ts";
 import { linkFigma, mappingDigest } from "./map.ts";
 
 /** A Figma component as the catalog keeps it. */
-export interface FigmaRef { name: string; fileKey?: string; nodeId?: string; variants?: string[]; properties?: Record<string, string[]>; aliases?: string[]; published?: boolean; description?: string }
+export interface FigmaRef { name: string; canonicalId?: string; id?: string; fileKey?: string; nodeId?: string; variants?: string[]; properties?: Record<string, string[]>; aliases?: string[]; published?: boolean; description?: string }
 export type MatchBy = "exact" | "alias" | "mapped";
 
 /** One entry per component. `figma` and `code` are both optional; they join by name, alias or the mapping file (see map.ts). */
 export interface CatalogEntry {
+  component?: MdilFacts["components"][number];
   name: string;
   kind: "block" | "recipe";
   description: string;
@@ -33,8 +34,6 @@ export interface CatalogEntry {
   aliases?: string[];
   /** Figma `base/*` sub-parts of this block. Not separate pairs. */
   parts?: string[];
-  /** Shared ID (ds@semver.tier.name) from a `data-ds-id` on the component's root in the repo's HTML. */
-  dsId?: string;
   code?: {
     roots: string[];
     primary: string;
@@ -51,6 +50,7 @@ export interface CatalogEntry {
 }
 
 export interface CodeCatalog {
+  facts?: MdilFacts;
   version: 1;
   builtAt: string;
   repoPath: string;
@@ -60,13 +60,11 @@ export interface CodeCatalog {
   components: CatalogEntry[];
   globalClasses: string[];
   deprecated: Record<string, { in: string; note: string }>;
-  tokens: { names: string[]; colors: Record<string, string>; fonts: Record<string, string> };
+  tokens: { names: string[]; colors: Record<string, string>; fonts: Record<string, string>; ambiguous?: string[]; resolved?: MdilFacts["tokens"] };
   /** Figma components from the last link, kept so a rescan or a mapping edit can join again offline. */
   figmaMasters?: FigmaMaster[];
   /** Hash of the mapping file the links were made with. */
   mappingDigest?: string;
-  /** Vanilla source findings. Each one is a warning with a next: step, never a failure. */
-  sourceWarnings?: string[];
 }
 
 export type FigmaMaster = FigmaRef;
@@ -195,11 +193,13 @@ interface Acc {
 
 /** `order` only reorders the files before the build (used by the repeat check). Output does not depend on it. */
 export function buildCatalog(cfg: ResolveConfig, order: <T>(items: T[]) => T[] = (items) => items): CodeCatalog {
-  const opened = openComponentSource(cfg.repoPath, cfg.sourceRef);
-  const repo = opened.root;
+  return providerCatalog(cfg, () => scanStandalone(cfg, order));
+}
+
+function scanStandalone(cfg: ResolveConfig, order: <T>(items: T[]) => T[]): CodeCatalog {
+  const repo = cfg.repoPath;
   if (!repo || !existsSync(repo) || !statSync(repo).isDirectory()) {
-    if (opened.warnings.length) return emptyCodeCatalog(cfg.repoPath ?? "", opened.warnings);
-    throw new Error(`repoPath is missing or not a folder${cfg.repoPath ? `: ${cfg.repoPath}` : ". Set repoPath in .resolve/config.json or RESOLVE_REPO_PATH."}`);
+    throw new Error(`repoPath is missing or not a folder${repo ? `: ${repo}` : ". Set repoPath in .resolve/config.json or RESOLVE_REPO_PATH."}`);
   }
   let files: string[];
   if (cfg.cssEntry) {
@@ -336,9 +336,6 @@ export function buildCatalog(cfg: ResolveConfig, order: <T>(items: T[]) => T[] =
     });
   }
 
-  const vanilla = applyVanilla(repo, entries);
-  const sourceWarnings = [...opened.warnings, ...vanilla.warnings];
-
   // Real markup from the repo's own HTML beats a guessed tag.
   const usage = new Map<string, { tags: Map<string, number>; combos: Map<string, number>; files: Set<string> }>();
   const entryOf = new Map(entries.map((e) => [e.name, e]));
@@ -349,7 +346,6 @@ export function buildCatalog(cfg: ResolveConfig, order: <T>(items: T[]) => T[] =
         const own = owner.get(cls);
         const entry = own ? entryOf.get(own) : undefined;
         if (!entry?.code || cls !== entry.code.primary) continue; // markup shows the component's own root, not a helper root
-        const ds = parseDsId(tag.attrs["data-ds-id"]); if (ds) entry.dsId ??= ds.id;
         const u = usage.get(entry.name) ?? { tags: new Map(), combos: new Map(), files: new Set() };
         usage.set(entry.name, u);
         u.tags.set(tag.tag, (u.tags.get(tag.tag) ?? 0) + 1);
@@ -376,12 +372,11 @@ export function buildCatalog(cfg: ResolveConfig, order: <T>(items: T[]) => T[] =
     repoPath: repo,
     ...(cfg.cssEntry ? { cssEntry: cfg.cssEntry } : {}),
     ...(cfg.theme ? { theme: themeFile ? { file: posix(relative(repo, themeFile)) } : { name: cfg.theme } } : {}),
-    cssFiles: [...files.map((f) => posix(relative(repo, f))), ...htmlPaths.map((file) => posix(relative(repo, file))), ...vanilla.jsonFiles],
+    cssFiles: [...files.map((f) => posix(relative(repo, f))), ...htmlPaths.map((file) => posix(relative(repo, file)))],
     components: entries,
     globalClasses: [...globals].filter((c) => !owner.has(c) && !isDep(c)).sort(),
     deprecated,
     tokens: { names: [...names].sort(), colors: sortedRecord(colors), fonts: sortedRecord(fonts) },
-    ...(sourceWarnings.length ? { sourceWarnings } : {}),
   };
 }
 
@@ -390,6 +385,7 @@ export function catalogPath(cfg: ResolveConfig): string {
 }
 
 export function saveCatalog(cfg: ResolveConfig, catalog: CodeCatalog): string {
+  if (catalog.facts || usesMdil(cfg)) return "";
   const path = catalogPath(cfg);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, stableJson(catalog, 1) + "\n");
@@ -398,6 +394,7 @@ export function saveCatalog(cfg: ResolveConfig, catalog: CodeCatalog): string {
 
 /** Saved catalog when it still matches the repo config and CSS files; otherwise rebuild and save. */
 export function loadCatalog(cfg: ResolveConfig): CodeCatalog {
+  if (usesMdil(cfg)) return buildCatalog(cfg);
   const path = catalogPath(cfg);
   if (existsSync(path)) {
     try {
@@ -425,6 +422,7 @@ export function loadCatalog(cfg: ResolveConfig): CodeCatalog {
 /** Rebuild from the repo, join the Figma components known from the last scan (by name, alias or the mapping file), and save. */
 export function rescan(cfg: ResolveConfig): CodeCatalog {
   const catalog = buildCatalog(cfg);
+  if (catalog.facts) return catalog;
   try {
     const old = JSON.parse(readFileSync(catalogPath(cfg), "utf8")) as CodeCatalog;
     catalog.figmaMasters = old.figmaMasters ?? old.components.flatMap((c) => (c.figma ? [c.figma] : []));

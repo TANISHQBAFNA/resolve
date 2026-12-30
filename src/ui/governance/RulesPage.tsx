@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { COMPONENT_DEFINITION_TYPES } from "@/core/model";
-import { whyLine } from "@/core/codeKnowledge/bindRules";
+import { whyLine } from "@/core/query/bindRules";
 import { useGraphStore } from "@/state/graphStore";
-import { ScoreboardSection } from "@/ui/governance/ScoreboardSection";
 import { RULES_LOAD_FAILURE, dataIfLive, viewFromLiveResponse, type LiveView } from "@/ui/liveCall";
 
 const TYPE_LABELS: Record<string, string> = {
@@ -206,10 +205,6 @@ export function RulesPage() {
             </div>
           ))
         )}
-      </section>
-
-      <section className="rules-page__block">
-        <ScoreboardSection />
       </section>
 
       <section className="rules-page__block">

@@ -1,8 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { PACK_BIND_FLAGS, usage } from "./cliUsage";
 import {
   bindFromFlags,
-  defaultGoldenDir,
   flag,
   graphFromMetadataXml,
   ingestLive,
@@ -19,19 +18,18 @@ import {
   writeStored,
 } from "./cliArgs";
 import { composeFromCli } from "./composeCommand";
-import { runConfigureCli } from "./configureCommand";
 import { runHandoff } from "./handoffCommand";
 import { runAddonCommand } from "./addonHook";
 import { contextFromFlags, recordFlag, runDecisions } from "./decisionCommand";
 import { dirname, join, resolve } from "node:path";
 import { isFigmaLiveTarget } from "@/core/ingestion/figmaFileKey";
-import { overlayFile } from "@/core/read/overlayFile";
-import { publishedVerdict, verifyExitCode } from "@/core/verify/properUse";
-import { VERIFY_MISSING_FRAME, verifyNext } from "@/core/read/nextSteps";
+import { overlayFile } from "@/core/query/overlayFile";
+import { publishedVerdict, verifyExitCode } from "@/core/query/properUse";
+import { verifyNext } from "@/core/query/nextSteps";
 import {
   componentUsageCard,
   listRecipes,
-  listDsci,
+  listSoci,
   mergeBindRules,
   appliedContext,
   packForRecommend,
@@ -58,7 +56,6 @@ import {
   packValidation,
   ingredientCard,
   ingredientCoverage,
-  screenPartsCard,
   applyBriefIntent,
   BriefAnswerError,
   briefAnswersFromFlags,
@@ -66,20 +63,9 @@ import {
   briefAnswerIds,
   recordFromBrief,
   briefScreen,
-  projectCopyNote, renamedTo,
+  projectCopyNote,
 } from "@/core/query";
 import {
-  deltaAgainst,
-  formatScoreTable,
-  hashGoldenSet,
-  initGoldenCases,
-  loadGoldenCases,
-  scoreExitCode,
-  scoreGraph,
-} from "@/core/recommend/scoreboard";
-import { formatPhraseTable, isSampleLibrary, loadPhraseCases, phraseExitCode, scorePhrases } from "@/core/recommend/phraseScore";
-import {
-  clearCache,
   deleteGraph,
   graphPath,
   listGraphs,
@@ -89,7 +75,7 @@ import {
   readLibraryRules,
   proposalDecisionBody,
   readPlaceholders,
-  readDsck,
+  readSock,
   readApprovedDecisions,
   readWorkspace,
   runProposalDecision,
@@ -104,21 +90,18 @@ import { stripFiller } from "./cards";
 import { formatGaps, readGaps, recordGap } from "./gaps";
 import { isLinkMapRequest, runLinkMap } from "./code/command";
 import { graphMasters } from "./graphMasters";
+import { screenPartsWithFacts } from "./partsBridge";
+import { usesMdil } from "./code/provider";
+import { readConfig } from "./mode";
 import { refuseBadRows, runCodeMapExtra } from "./codeMapCommand";
-import { formatSpecMap, mapSpec, readSpec } from "@/core/spec/specMap";
+import { formatSpecMap, mapSpec, readSpec } from "@/core/query/specMap";
 import { runBriefCheck } from "./briefCheckCommand";
 import { recordVerifyUsage } from "./tools";
 import { learnLibrary } from "./learn";
 import { DESIGNER } from "./designerMessages";
 import { presentToolResult } from "./cards";
 import { statusReport } from "./status";
-import { DEPRECATED_INSTEAD, warnDeprecated } from "./deprecations";
-import {
-  previousScore,
-  scoreboardHistoryDir,
-  scoreboardWorkspaceName,
-  writeScoreHistory,
-} from "./scoreboardView";
+import { DEPRECATED_INSTEAD } from "./deprecations";
 
 function csvFlag(args: string[], name: string): string[] | undefined {
   const raw = flag(args, name);
@@ -135,7 +118,7 @@ function recommendContextFromFlags(args: string[]) {
   const ranking = {
     ...(context ? { context } : {}),
     workspace: bind.workspace,
-    dsck: readDsck(),
+    sock: readSock(),
     bindRules: mergeBindRules(readBindRules(), pack?.bindRules),
     placeholders: readPlaceholders(),
   };
@@ -166,8 +149,6 @@ export async function runCli(argv: string[]): Promise<void> {
 
 async function dispatchCli(argv: string[]): Promise<void> {
   const [command, ...args] = argv;
-  const renamed = command ? renamedTo(command) : undefined;
-  if (renamed) return (warnDeprecated(command!, renamed), dispatchCli([renamed, ...args]));
 
   switch (command) {
     case "ingest": {
@@ -258,16 +239,16 @@ async function dispatchCli(argv: string[]): Promise<void> {
       const query = positionals(args)[0];
       const recipes = loadRecipes();
       const bind = bindFromFlags(args);
-      const dsck = readDsck();
+      const sock = readSock();
       const bindRules = readBindRules();
       if (args.includes("--compose") || args.includes("--propose")) return composeFromCli(args, query);
       if (!query || query === "list") {
         printJson(
-          listRecipes(recipes, resolveGraph(flag(args, "id"))?.index, bind, dsck, bindRules, readPlaceholders()),
+          listRecipes(recipes, resolveGraph(flag(args, "id"))?.index, bind, sock, bindRules, readPlaceholders()),
         );
         return;
       }
-      const screen = screenAskCard(query, { dsck, index: resolveGraph(flag(args, "id"))?.index, recipes });
+      const screen = screenAskCard(query, { sock, index: resolveGraph(flag(args, "id"))?.index, recipes });
       if (screen) {
         printJson(screen);
         return;
@@ -279,7 +260,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
           resolveGraph(flag(args, "id"))?.index,
           flag(args, "intent"),
           bind,
-          dsck,
+          sock,
           bindRules,
           readPlaceholders(),
         ),
@@ -295,7 +276,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
         exampleCard(requireGraph(args).index, name, {
           ...(context ? { context } : {}),
           workspace: bind.workspace,
-          dsck: readDsck(),
+          sock: readSock(),
           placeholders: readPlaceholders(),
         }),
       );
@@ -333,10 +314,6 @@ async function dispatchCli(argv: string[]): Promise<void> {
       return;
     }
 
-    case "configure":
-      runConfigureCli(args);
-      return;
-
     case "recommend": {
       const asked = positionals(args)[0];
       if (!asked) throw new Error('Usage: resolve recommend "<intent>"');
@@ -344,7 +321,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
       const { ranking } = recommendContextFromFlags(args);
       const index = requireGraph(args).index;
       const intent = applyBriefIntent(asked, briefAnswersFromFlags(args), index);
-      const screen = screenAskCard(intent, { dsck: readDsck(), index, recipes: loadRecipes() });
+      const screen = screenAskCard(intent, { sock: readSock(), index, recipes: loadRecipes() });
       if (screen) {
         recordGap(intent, screen);
         printJson(screen);
@@ -383,7 +360,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
       const { bind, pack, context } = recommendContextFromFlags(args);
       const card = componentUsageCard(requireGraph(args).index, name, {
         budgetChars: Number.isFinite(budget) && budget > 0 ? budget : undefined,
-        dsck: readDsck(),
+        sock: readSock(),
         placeholders: readPlaceholders(),
         workspace: bind.workspace ?? readWorkspace(),
         bindRules: mergeBindRules(readBindRules(), pack?.bindRules),
@@ -433,7 +410,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
       if (args.includes("--help") || args.includes("-h")) {
         throw new Error('Usage: resolve code-map [--json | --retired | --pairs | --unmatched | --suggest | --draft | --confirm "<Figma=code>" | --deny "<Figma=code>" | --confirm-evidence | --write "<Figma=code>" | --check "<name>" | --init | --import <file.csv> | scan <package> | suggest <package> | review]');
       }
-      if (isLinkMapRequest(args)) {
+      if (isLinkMapRequest(args) || (usesMdil(readConfig()) && args.every(arg => arg === "--json" || arg === "--pretty"))) {
         const blocked = ["--init", "--import", "--check", "--retired", "--dry-run", "--force", "--replace"].filter((name) => args.includes(name));
         if (blocked.length) throw new Error(`Use ${blocked[0]} on its own. --pairs, --unmatched, --suggest, and --write do not combine with it.`);
         runLinkMap(args, graphMasters);
@@ -567,7 +544,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
     case "parts": {
       const ask = positionals(args).join(" ").trim();
       if (!ask) throw new Error('Usage: resolve parts "<screen link or frame name>" [--json]');
-      const card = screenPartsCard(requireGraph(args).index, ask);
+      const card = screenPartsWithFacts(requireGraph(args).index, ask);
       if (args.includes("--json")) printJson(card);
       else process.stdout.write(`${presentToolResult(card, "markdown", "parts")}\n`);
       if (!card.ok) process.exitCode = 1;
@@ -658,7 +635,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
         rules: readLibraryRules(rulesPath),
         context: pack,
         bindRules: mergeBindRules(readBindRules(), pack?.bindRules),
-        dsck: readDsck(),
+        sock: readSock(),
         workspace: bind.workspace ?? readWorkspace(),
         placeholders: readPlaceholders(),
         ...(designContext !== undefined ? { designContext } : {}),
@@ -676,11 +653,10 @@ async function dispatchCli(argv: string[]): Promise<void> {
         domain: flag(args, "domain"),
       });
       const exitCode = verifyExitCode(verified);
-      const missing = "unresolved" in verified && verified.unresolved.some((row) => row.reason === "frame-not-in-graph") ? VERIFY_MISSING_FRAME : undefined;
-      const next = missing ? (process.stderr.write(`warning: ${missing.warning} (${frame})\nnext: ${missing.next}\n`), missing.next) : verifyNext(exitCode);
+      const next = verifyNext(exitCode);
       if (command === "check" && !args.includes("--json")) {
         process.stdout.write(`${presentToolResult(verified, "markdown", "verify_frame")}${next ? `\nnext: ${next}` : ""}\n`);
-      } else printJson({ ...publishedVerdict(verified), ...(missing ? { checked: false, warning: missing.warning } : {}), ...(next ? { next } : {}) });
+      } else printJson({ ...publishedVerdict(verified), ...(next ? { next } : {}) });
       strictExit(args, exitCode);
       return;
     }
@@ -690,7 +666,7 @@ async function dispatchCli(argv: string[]): Promise<void> {
       printJson({
         rules: bindRules.rules,
         ...(bindRules.warnings?.length ? { warnings: bindRules.warnings } : {}),
-        hint: "Human-authored. Copy src/data/bind-rules.example.json to bind-rules.json in the active store (resolve where). Approve DSCI proposals with resolve approve <id> --who <name>.",
+        hint: "Human-authored. Copy src/data/bind-rules.example.json to bind-rules.json in the active store (resolve where). Approve SOCI proposals with resolve approve <id> --who <name>.",
       });
       return;
     }
@@ -699,10 +675,10 @@ async function dispatchCli(argv: string[]): Promise<void> {
       printJson(syncProject(true) ?? { synced: false, hint: "No project folder or no learned library here. next: run resolve inside the project folder after learn, or set RESOLVE_PROJECT_DIR." });
       return;
 
-    case "dsci":
+    case "soci":
       printJson({
-        proposals: listDsci(readDsck()),
-        hint: "DSCI never auto-applies. resolve approve <id> --who <name> writes bind-rules or a recipe overlay, or records a design-team decision. resolve reject <id> keeps files as-is.",
+        proposals: listSoci(readSock()),
+        hint: "SOCI never auto-applies. resolve approve <id> --who <name> writes bind-rules or a recipe overlay, or records a design-team decision. resolve reject <id> keeps files as-is.",
       });
       return;
 
@@ -763,105 +739,6 @@ async function dispatchCli(argv: string[]): Promise<void> {
       const report = statusReport();
       if (args.includes("--json")) printJson(report);
       else process.stdout.write(`${presentToolResult(report, "markdown", "status")}\n`);
-      return;
-    }
-
-    case "score": {
-      const namedWorkspace = flag(args, "workspace");
-      if (namedWorkspace) process.env["RESOLVE_WORKSPACE"] = scoreboardWorkspaceName({ RESOLVE_WORKSPACE: namedWorkspace });
-      clearCache();
-      // Words after "score" that are not flags or flag values. Only "phrases" is known.
-      const scoreValueFlags = new Set(["--workspace", "--id", "--phrases", "--golden", "--out"]);
-      const scoreWords = args.filter((arg, at) => !arg.startsWith("--") && !scoreValueFlags.has(args[at - 1] ?? ""));
-      const unknownWord = scoreWords.find((word) => !/^phrases?$/i.test(word));
-      if (unknownWord) {
-        throw new Error(`Unknown score option "${unknownWord}". Use "resolve score" or "resolve score phrases".`);
-      }
-      if (scoreWords.length) {
-        const loaded = resolveGraph(flag(args, "id"));
-        if (!loaded) throw new Error(missingGraphMessage());
-        const given = flag(args, "phrases");
-        if (given && !existsSync(given)) throw new Error(`No phrase set at ${given}.`);
-        const teamDir = join(storeRoot(), "scoreboard", "phrases");
-        const shippedDir = resolve("scoreboard/phrases");
-        const hasJson = (dir: string) =>
-          existsSync(dir) && statSync(dir).isDirectory() && readdirSync(dir).some((name) => name.endsWith(".json"));
-        // Never mix the shipped sample-library set with a team's own phrases in one total.
-        let source: string[];
-        let note: string | undefined;
-        if (given) {
-          source = [given];
-        } else if (hasJson(teamDir)) {
-          source = [teamDir];
-          note = `Scored your team's phrases only (${teamDir}). The built-in set is for the sample library: pass --phrases scoreboard/phrases to run it.`;
-        } else if (!isSampleLibrary(loaded.index)) {
-          throw new Error(
-            `No team phrases yet. The built-in phrase set only fits the sample library, so it was not run on yours (its score would be misleading). Add your own .json phrase files to ${teamDir}, or pass --phrases <path>.`,
-          );
-        } else if (existsSync(shippedDir)) {
-          source = [shippedDir];
-          note = "Scored the built-in phrase set on the sample library.";
-        } else {
-          throw new Error(`No phrase set found. Run from the Resolve checkout, add phrase files to ${teamDir}, or pass --phrases <path>.`);
-        }
-        const report = scorePhrases(loaded.index, loadPhraseCases(source), {
-          ...(note ? { note } : {}),
-          source,
-          dsck: readDsck(),
-          bindRules: readBindRules(),
-          workspace: readWorkspace(),
-        });
-        if (args.includes("--json")) printJson(report);
-        else process.stdout.write(`${formatPhraseTable(report)}\n`);
-        if (phraseExitCode(report) !== 0) process.exitCode = 1;
-        return;
-      }
-      if (args.includes("--init")) {
-        const loaded = resolveGraph(flag(args, "id"));
-        if (!loaded) throw new Error(missingGraphMessage());
-        const out = flag(args, "out") ?? join(storeRoot(), "scoreboard", "golden", "from-library.json");
-        const skipped: string[] = [];
-        const cases = initGoldenCases(loaded.index, skipped);
-        const body = `${JSON.stringify({ version: 1, cases }, null, 2)}\n`;
-        try {
-          mkdirSync(dirname(out), { recursive: true });
-          writeFileSync(out, body);
-        } catch (error) {
-          const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-          if (code === "ENOENT" || code === "EEXIST" || code === "ENOTDIR" || code === "EISDIR" || code === "EACCES" || code === "EPERM" || code === "EROFS") {
-            throw new Error(`Could not write ${out}. Create that folder, or pass --out <file>.`);
-          }
-          throw error;
-        }
-        if (skipped.length) process.stdout.write(`Skipped ambiguous names: ${skipped.join(", ")}\n`);
-        process.stdout.write(`Wrote ${cases.length} cases to ${out}\n`);
-        return;
-      }
-      const goldenPath = flag(args, "golden") ?? defaultGoldenDir();
-      if (!existsSync(goldenPath)) {
-        throw new Error(`No golden set at ${goldenPath}. Pass --golden <path>.`);
-      }
-      const loaded = resolveGraph(flag(args, "id"));
-      if (!loaded) throw new Error(missingGraphMessage());
-      const cases = loadGoldenCases(goldenPath);
-      const workspaceName = scoreboardWorkspaceName();
-      const historyDir = scoreboardHistoryDir(workspaceName);
-      const goldenHash = hashGoldenSet(goldenPath);
-      const previous = previousScore(historyDir, { goldenHash, workspace: workspaceName });
-      const report = scoreGraph(loaded.index, cases, {
-        recipes: loadRecipes(),
-        dsck: readDsck(),
-        bindRules: readBindRules(),
-        workspace: readWorkspace(),
-        workspaceName,
-        golden: goldenPath,
-        storePath: storeInfo().path,
-      });
-      const delta = deltaAgainst(report, previous);
-      if (args.includes("--json")) printJson({ ...report, delta });
-      else process.stdout.write(`${formatScoreTable(report, delta)}\n`);
-      writeScoreHistory(historyDir, report);
-      if (scoreExitCode(report) !== 0) process.exitCode = 1;
       return;
     }
 
@@ -931,12 +808,6 @@ async function dispatchCli(argv: string[]): Promise<void> {
       if (args.includes("--json")) printJson(payload);
       else process.stdout.write(`${report.message}\n`);
       if (report.exitCode !== 0) process.exitCode = report.exitCode;
-      return;
-    }
-
-    case "ready": {
-      const { runReadyCli } = await import("@/ready/run.ts");
-      await runReadyCli(args);
       return;
     }
 

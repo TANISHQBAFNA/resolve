@@ -1,9 +1,11 @@
-import { componentKeyOf } from "@/core/read/workspaceMerge";
+import type { GraphNode } from "@/core/model";
+import { componentKeyOf } from "@/core/query/workspaceMerge";
+import type { FigmaMaster } from "./code/scan.ts";
 import { includesPack, activeMode, readConfig } from "./mode.ts";
 import { resolveGraph } from "./store";
 
 /** Figma masters from the learned graph, so code_scan can link them by name. Empty when nothing is learned. */
-export function graphMasters(): Array<{ name: string; nodeId: string; fileKey?: string; variants?: string[]; properties?: Record<string, string[]>; description?: string }> {
+export function graphMasters(): Array<FigmaMaster & { nodeId: string }> {
   if (!includesPack(activeMode(), "figma")) return [];
   try {
     const resolved = resolveGraph();
@@ -24,9 +26,20 @@ export function graphMasters(): Array<{ name: string; nodeId: string; fileKey?: 
       for (const v of resolved.index.getVariantsOf(node.id)) for (const [axis, value] of Object.entries(v.variantProperties ?? {})) if (!(properties[axis] ??= []).includes(value)) properties[axis]!.push(value);
       const variants = [...new Set(Object.values(properties).flat())].sort();
       const description = node.description?.trim();
-      return { name: node.name, nodeId: node.id, ...(fileKey ? { fileKey } : {}), ...(variants.length ? { variants, properties } : {}), ...(description ? { description } : {}) };
+      return { ...componentRef(node), nodeId: node.id, ...(fileKey ? { fileKey } : {}), ...(variants.length ? { variants, properties } : {}), ...(description ? { description } : {}) };
     });
   } catch {
     return [];
   }
+}
+
+/** Keep code identifiers separate from the Figma graph node id. */
+export function componentRef(node: GraphNode) {
+  const canonicalId = node.metadata?.["canonicalId"];
+  const id = node.metadata?.["id"];
+  return {
+    name: node.name,
+    ...(typeof canonicalId === "string" && canonicalId ? { canonicalId } : {}),
+    ...(typeof id === "string" && id ? { id } : {}),
+  };
 }

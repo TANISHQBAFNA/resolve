@@ -8,21 +8,19 @@ One module owns each shared rule. Call it. Do not copy it.
 
 | Rule | Owner |
 |---|---|
-| Same family (a variant and its set) | `src/core/rules/family.ts` — `sameFamily`, `setOf`. The cousin check and the scoreboard both use this. |
+| Same family (a variant and its set) | `src/core/rules/family.ts` — `sameFamily`, `setOf`. The cousin check uses this. |
 | Retired / deprecated | `src/core/rules/retired.ts` — `isRetired`, `retiredNameKind`, `descriptionIsRetired`. Ingest (`parseGovernance`) calls `retiredNameKind` and still records whether the tag came from the name or from a legacy keyword. |
-| Name folding | `src/core/rules/names.ts` — `collapseName`, `foldLibName`, `isPrivateMasterName`, `isNameInferredMaster`, `nameTokens`, `GENERIC_UI_NOUNS`. Rankers keep their own stopword lists (`queryTokens.ts`, `recipes.ts`). Do not merge those lists. Cousin check, DSCI, and the scoreboard share `GENERIC_UI_NOUNS` only. |
+| Name folding | `src/core/rules/names.ts` — `collapseName`, `foldLibName`, `isPrivateMasterName`, `isNameInferredMaster`, `nameTokens`, `GENERIC_UI_NOUNS`. Rankers keep their own stopword lists (`queryTokens.ts`, `recipes.ts`). Do not merge those lists. Cousin check and SOCI share `GENERIC_UI_NOUNS` only. |
 | Id spelling (`12:34` and `12-34`) | `src/core/rules/ids.ts` — `idVariants`. |
-| Card text for people and for slash commands | `src/server/cards.ts` — `presentToolResult`. CLI `ingredients`, `parts`, and `status` print that Markdown. `--json` stays compact JSON (`--pretty` indents it). |
+| Card text for people and for slash commands | `src/server/cards.ts` — `presentToolResult`. CLI `ingredients`, `handoff` (stdout), `parts`, and `status` print that Markdown. `--json` stays compact JSON (`--pretty` indents it). |
 | Synonym words and property-hint aliases | `src/data/synonyms.json` and `BUILTIN_PROPERTY_HINTS` in `componentProperties.ts`. `synonymLayer.ts` builds one alias map from those hints (plus a context pack or `property-hints.json` on that ask). Ranking does not keep a second copy. |
-| What a component means | `src/core/read/meaning/`. Every library starts from `src/data/meaning/default.json`. Acme and the internal reference library add their own words in their own files (Acme's is `acme.json`) and never replace the shared density, device, or exclusion words. The parse decides the lead, whether the answer is empty, and whether it is weak. `list` is the head: a density word one or two words before it is that list's density, unless the word describes the noun right after it. A joined, split, or hyphenated plural matches the name with the same spaces-and-hyphens-removed singular form. "rather than" and "instead of" exclude a part the same way "not" does. The lexical scorer only orders ties and typos. |
-| Proper use on a frame (detached, unbound values, property misuse, contrast, tap size, icon-only) | `src/core/verify/properUse.ts` — `checkProperUse`. `verify_frame`, `/check`, and `resolve check` call it. No extra default MCP tool. |
-| Hidden layers and instances placed in a Figma slot | `src/core/read/placed.ts` — `hiddenUnder`, `designerPlacedInstances`. Verify and DSCK call these. A hidden instance is left out. An instance in a slot counts as on the screen. |
-| Tier path prefixes (`base/`, `ingredients/`, `recipes/`) | `src/core/recommend/recommendLexicon.ts` — `stripTier`, `dropShadowedBaseTier`. The finder strips the prefix. `ingredients/` and `recipes/` beat `base/` for the same part unless the ask says `base/`. |
-| Element jobs and the read-only component graph | `src/data/element-jobs.json`, `src/core/recommend/componentGraph.ts`. Jobs are library-agnostic. The graph reuses the learned graph, `dsId`, mapping rows, and DSCK. `RESOLVE_GRAPH_SHADOW=1` runs `graphResolver.ts` beside the word scorer and does not change the card. |
+| What a component means | `src/core/query/meaning/`. Every library starts from `src/data/meaning/default.json`. Acme and the internal reference library add their own words in their own files (Acme's is `acme.json`) and never replace the shared density, device, or exclusion words. The parse decides the lead, whether the answer is empty, and whether it is weak. `list` is the head: a density word one or two words before it is that list's density, unless the word describes the noun right after it. A joined, split, or hyphenated plural matches the name with the same spaces-and-hyphens-removed singular form. "rather than" and "instead of" exclude a part the same way "not" does. The lexical scorer only orders ties and typos. |
+| Proper use on a frame (detached, unbound values, property misuse, contrast, tap size, icon-only) | `src/core/query/properUse.ts` — `checkProperUse`. `verify_frame`, `/check`, and `resolve check` call it. No extra default MCP tool. |
+| Hidden layers and instances placed in a Figma slot | `src/core/query/placed.ts` — `hiddenUnder`, `designerPlacedInstances`. Verify, handoff, and SOCK call these. A hidden instance is left out. An instance in a slot counts as on the screen. |
+| Tier path prefixes (`base/`, `ingredients/`, `recipes/`) | `src/core/query/recommendLexicon.ts` — `stripTier`, `dropShadowedBaseTier`. The finder strips the prefix. `ingredients/` and `recipes/` beat `base/` for the same part unless the ask says `base/`. |
 | Re-learning a page or frame | `src/core/ingestion/learnLibrary.ts` — `replaceResentSubtrees`. The new subtree replaces the old one. A master that left stays so absence can mark it removed. |
-| Prototype readiness | `src/ready/` — `resolve ready` and the MCP tool `ready`. Checks a vanilla HTML/CSS/JS prototype before it goes to developers. Every finding is a warning. |
 
-`src/core/read/agentSurface.ts` re-exports the recommend, resolve, verify, and orient helpers. The implementations live in `src/core/recommend/`, `src/core/verify/`, and `src/core/read/` (`recommendMasters.ts`, `verifyFrame.ts`, `cardCopy.ts`). `src/core/query/index.ts` re-exports the same names for older imports. Do not grow a file past about 1,000 lines. CI fails the build when `src/**/*.ts` does, except a generated file (`*.generated.ts`, `*.gen.ts`, `*.d.ts`).
+`src/core/query/agentSurface.ts` re-exports the recommend, resolve, verify, and orient helpers. The implementations live next to it (`recommendMasters.ts`, `verifyFrame.ts`, `cardCopy.ts`, and the other query modules). Do not grow a file past about 1,000 lines. CI fails the build when `src/**/*.ts` does, except a generated file (`*.generated.ts`, `*.gen.ts`, `*.d.ts`).
 
 ### Adding a feature without a second copy
 
@@ -30,9 +28,9 @@ One module owns each shared rule. Call it. Do not copy it.
 2. If two modules need the same helper, put the helper in `src/core/rules/` or next to the feature, and delete the copy.
 3. Print the card through `presentToolResult`. Do not write a second formatter for the CLI.
 4. Context packs stay. They are where a team adds its own words and property hints (`.resolve/context-packs.json`). Do not mark them deprecated.
-5. The default MCP list is the names in `DEFAULT_TOOL_NAMES` (`learn_library`, `recipe`, `brief`, `recommend`, `configure`, `resolve`, `get_example`, `verify_frame`, `check_cousins`). A new tool besides those is off that list unless a product decision says otherwise. A test locks the names. Screen map stays off unless `screenMap.enabled` is set. The developer export is not on that list.
+5. The default MCP list is the eight names in `DEFAULT_TOOL_NAMES`, including `brief`. A new tool besides those is off that list unless a product decision says otherwise. A test locks the names.
 
-`src/core/read/communities.ts` and `src/core/layout/force.ts` still exist for tests. They do not draw a screen. The old `orient` MCP tool is gone; use `recommend` or `recipe`.
+`query/communities.ts` and `core/layout/force.ts` still exist for tests. They do not draw a screen. The old `orient` MCP tool is gone; use `recommend` or `recipe`.
 
 ## 1. The problem, restated
 
@@ -123,7 +121,7 @@ namespaced ids and reverse relationships stored.
 
 ```
 Figma REST ─┐
-Plugin API ─┼─▶ SourceDocument ─▶ buildGraph ─▶ DesignGraph ─▶ GraphIndex ─▶ recommend / recipe / verify / DSCI
+Plugin API ─┼─▶ SourceDocument ─▶ buildGraph ─▶ DesignGraph ─▶ GraphIndex ─▶ recommend / recipe / verify / SOCI
 Figma MCP  ─┤                                                              └─▶ library + rules UI
 JSON/mock  ─┘
 ```
@@ -184,36 +182,43 @@ each shape.
 
 ## 4. What the app shows
 
-Library counts, health, the scoreboard, and the rules page. There is no graph canvas, no atlas, and no AI side panel. Agents get context from `recommend`, `recipe`, `resolve`, `verify_frame`, and DSCI — not from a canvas export.
+Library counts, health, and the rules page. There is no graph canvas, no atlas, and no AI side panel. Agents get context from `recommend`, `recipe`, `resolve`, `verify_frame`, and SOCI — not from a canvas export.
 
 ## 5. Project structure
 
 ```
 src/
-├─ core/
-│  ├─ model/                  # node and edge schemas
-│  ├─ ingestion/              # a Figma or JSON source becomes a document
-│  ├─ transform/              # that document becomes a graph
-│  ├─ read/                   # shared graph index, search, screen inventory, meaning dictionary
-│  ├─ recommend/              # ranking, including the role read from the ask
-│  ├─ chooseConfigure/        # brief, recipes, and configure
-│  ├─ verify/                 # check a placed screen
-│  ├─ codeMap/                # Figma part to code part
-│  ├─ codeKnowledge/          # coded ingredients and recipes
-│  ├─ ingredients/            # parts inside one component
-│  ├─ spec/                   # a written spec mapped to real parts
-│  ├─ decisions/              # a recorded pick
-│  ├─ screenMap/              # optional private screen tree
-│  ├─ handoff/                # off unless RESOLVE_HANDOFF=1
-│  ├─ query/index.ts          # re-exports the same names for existing imports
-│  └─ ai/                     # a short context for an agent
-├─ server/                    # thin CLI and MCP adapters
-├─ state/                     # the browser store
-└─ ui/                        # library counts, health, rules
+├─ core/                      # zero UI dependencies, fully unit tested
+│  ├─ model/                  # node types, edge types, GraphNode/GraphEdge schemas, id namespacing
+│  ├─ ingestion/              # source -> SourceDocument
+│  │  ├─ types.ts             # the ingestion contract + IngestionSource interface
+│  │  └─ adapters/            # figmaRest.ts, mockSource.ts, jsonSource.ts
+│  ├─ transform/              # SourceDocument -> DesignGraph
+│  │  ├─ classify.ts          # raw Figma type -> semantic node type
+│  │  ├─ figmaUrl.ts          # deep links
+│  │  └─ buildGraph.ts        # nodes, edges, reverse edges, warnings
+│  ├─ query/                  # read model
+│  │  ├─ GraphIndex.ts        # indexes + traversal
+│  │  ├─ analytics.ts         # usage, orphans, unused, blast radius
+│  │  ├─ search.ts            # query language
+│  │  ├─ filters.ts           # filter state + predicate
+│  │  └─ subgraph.ts          # levels, view modes, progressive disclosure
+│  └─ ai/                     # bounded context assembly
+│     ├─ context.ts           # AiGraphContext
+│     └─ serialize.ts         # JSON + markdown prompt
+├─ state/                     # Zustand store
+├─ ui/
+│  ├─ overview/               # library counts, health
+│  ├─ governance/             # rules page
+│  └─ panels/                 # import and Figma load
+├─ mock/                      # REST-shaped fixture + variables fixture
+└─ styles/                    # tokens.css, app.css
+tests/                        # vitest, core only
+docs/
 ```
 
-The automated suite is not in this checkout. It is kept outside the repository.
+The dependency rule is one-directional: `ui` → `state` → `core`, and within
+core `ai`/`query` → `transform` → `ingestion` → `model`. Nothing in `core`
+imports React.
 
-Features call `read/` for the graph. They do not import each other unless one feature's result is an input to the next, as brief calls recommend. Nothing in `core` imports React.
-
-`read/communities.ts` and `layout/force.ts` still exist. They do not draw a screen. The `orient` MCP tool was removed; see [Where a rule lives](#where-a-rule-lives).
+`query/communities.ts` and `core/layout/force.ts` still exist for tests. They do not draw a screen. The `orient` MCP tool was removed; see [Where a rule lives](#where-a-rule-lives).

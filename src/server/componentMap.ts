@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { figmaIdentity } from "@/core/rules/figmaNamespaces";
-import { demoteSharedLinks, evidencePair, suggestionTier } from "./mapPair.ts";
+import { demoteSharedLinks, evidencePair, forBulkConfirm, suggestionTier } from "./mapPair.ts";
 import type { ResolveConfig } from "./mode.ts";
 
 /**
@@ -44,7 +44,6 @@ const ManifestSchema = z.object({
   id: figmaName,
   figma: z.object({ key: figmaName.optional(), name: figmaName.optional() }).refine((figma) => Boolean(figma.key || figma.name), { message: "needs a key or a name" }),
   version: figmaName.optional(),
-  dsId: figmaName.optional(),
   recipes: z.array(figmaName).optional(),
 });
 
@@ -55,7 +54,6 @@ export interface ManifestRow {
   figma: string;
   name?: string;
   key?: string;
-  dsId?: string; // shared ID ds@semver.tier.name
   file: string;
 }
 
@@ -151,7 +149,7 @@ export function readManifests(repo?: string): { entries: ManifestRow[]; problems
     }
     const key = result.data.figma.key;
     const name = result.data.figma.name;
-    entries.push({ code: result.data.id, figma: key ?? name ?? result.data.id, ...(name ? { name } : {}), ...(key ? { key } : {}), ...(result.data.dsId ? { dsId: result.data.dsId } : {}), file: rel });
+    entries.push({ code: result.data.id, figma: key ?? name ?? result.data.id, ...(name ? { name } : {}), ...(key ? { key } : {}), file: rel });
   }
   return { entries, problems };
 }
@@ -290,9 +288,15 @@ export function buildDeclaredLinks(input: {
   return { links, problems, covered: [...covered].sort(byCode), unlinkedCode, stale, conflicts: conflicts.sort(byCode), denies: denies.sort(byCode) };
 }
 
-/** The current links and suggestions, written as proposals. Never confirmed. Evidence is a shared-ID link, or a confirmed mapping.json pair with the same name. A shared side, a related word, or a same name alone is not evidence. */
+const EVIDENCE: Record<"mapped" | "exact" | "alias", string> = {
+  mapped: "named in the mapping file",
+  exact: "same name and a shared variant, modifier, or description",
+  alias: "shared alias",
+};
+
+/** The current matcher, written as proposals. Never confirmed. Evidence is a same-name pair with a real signal. A shared side, a related word, or a different `-container` name stays suggested. */
 export function proposalsFromReport(report: {
-  pairs: Array<{ figma: string; code: string; confidence: "mapped" | "exact" | "alias"; source?: string }>;
+  pairs: Array<{ figma: string; code: string; confidence: "mapped" | "exact" | "alias" }>;
   suggestions?: Array<{ figma: string; code: string; confidence?: string; reasons: string[] }>;
 }): ProposedEntry[] {
   const out = new Map<string, ProposedEntry>();
@@ -304,8 +308,8 @@ export function proposalsFromReport(report: {
     if (!have || rank[entry.tier] < rank[have.tier]) out.set(id, entry);
   };
   for (const pair of report.pairs) {
-    const id = pair.source === "id";
-    put({ figma: pair.figma, code: pair.code, status: "proposed", tier: id || evidencePair(pair.figma, pair.code) ? "evidence" : "suggested", reason: id ? "same shared ID" : "named in the mapping file" });
+    const reason = EVIDENCE[pair.confidence];
+    put({ figma: pair.figma, code: pair.code, status: "proposed", tier: evidencePair(pair.figma, pair.code) ? "evidence" : "suggested", reason });
   }
   for (const row of report.suggestions ?? []) {
     put({ figma: row.figma, code: row.code, status: "proposed", tier: suggestionTier(row), reason: row.reasons.join("; ") || "similar names" });
@@ -405,7 +409,7 @@ export function confirmEvidenceTier(cfg: ResolveConfig, who: string, at: string)
   if (!current.exists) throw new Error(`No component map at ${current.path}. Run code-map --draft first.`);
   if (current.problems.length) throw new Error(current.problems.join("\n"));
   const rows = current.entries.flatMap((entry) => entry.status === "proposed" ? [{ entry, tier: entry.tier }] : []);
-  const allowed = new Set<ComponentMapEntry>(rows.filter((row) => row.tier === "evidence").map((row) => row.entry));
+  const allowed = new Set<ComponentMapEntry>(forBulkConfirm(rows).map((row) => row.entry));
   let confirmed = 0;
   const entries = current.entries.map((entry) => {
     if (!allowed.has(entry) || entry.status !== "proposed") return entry;

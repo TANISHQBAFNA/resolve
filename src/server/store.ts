@@ -3,15 +3,17 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { IngestCheckpointStore, ScreensCheckpoint } from "@/core/ingestion/adapters/figmaRestSource";
 import { DesignGraphSchema, type DesignGraph } from "@/core/model";
-import { pinnedHome, STORE_DIRS } from "@/core/read/overlayFile";
+import { pinnedHome, STORE_DIRS } from "@/core/query/overlayFile";
 import { isRecord } from "./isRecord";
+import { mdilFacts, usesMdil } from "./code/provider.ts";
+import { readConfig } from "./mode.ts";
 import {
   assertIngestRoleChange,
   defaultIngestRole,
   emptyBindRules,
-  applyDsciDecision, canonicalProposalId, LEGACY_DSCK_FILE,
+  applySociDecision,
   runProjectSync,
-  emptyDsck,
+  emptySock,
   indexGraph,
   mergeRecipes,
   mergeWorkspaceGraphs,
@@ -25,7 +27,7 @@ import {
   serializeRecipeFile,
   stampFileKey,
   starterRecipes,
-  DSCI_CORRECTION_CAP,
+  SOCI_CORRECTION_CAP,
   upsertWorkspaceFile,
   type BindRulesFile,
   type AuditLine,
@@ -36,8 +38,8 @@ import {
   type GraphIndex,
   type LibraryRules,
   type Recipe,
-  type DsckState,
-  type DsciDecision,
+  type SockState,
+  type SociDecision,
   type WorkspaceFile,
   type WorkspaceFileRole,
   type WorkspaceManifest,
@@ -183,7 +185,11 @@ export function storeFingerprint(): string {
       parts.push(`${path}:missing`);
     }
   };
-  for (const path of [graphPath(), workspacePath(), dsckPath(), dsckPath(true), bindRulesPath(), libraryRulesPath()]) add(path);
+  add(graphPath());
+  add(workspacePath());
+  add(sockPath());
+  add(bindRulesPath());
+  add(libraryRulesPath());
   const filesDir = workspaceFilesDir();
   if (existsSync(filesDir)) {
     for (const name of readdirSync(filesDir).sort()) {
@@ -235,44 +241,44 @@ export function workspaceFilesDir(): string {
   return join(storeRoot(), "files");
 }
 
-export function dsckPath(legacy = false): string {
-  return join(storeRoot(), legacy ? LEGACY_DSCK_FILE : "dsck.json");
+export function sockPath(): string {
+  return join(storeRoot(), "sock.json");
 }
 
 export function learnCheckpointPath(fileKey: string): string {
   return join(storeRoot(), "learn", `${safeFileKey(fileKey)}.json`);
 }
 
-function sanitizeProposals(raw: unknown, warnings: string[]): DsckState["proposals"] {
+function sanitizeProposals(raw: unknown, warnings: string[]): SockState["proposals"] {
   if (raw == null) return [];
   if (!Array.isArray(raw)) {
-    warnings.push("dsck.json proposals was not an array; ignored");
+    warnings.push("sock.json proposals was not an array; ignored");
     return [];
   }
-  const kept: DsckState["proposals"] = [];
+  const kept: SockState["proposals"] = [];
   let dropped = 0;
   for (const entry of raw) {
     if (!isRecord(entry) || typeof entry["id"] !== "string" || typeof entry["status"] !== "string") {
       dropped += 1;
       continue;
     }
-    kept.push({ ...(entry as unknown as DsckState["proposals"][number]), id: canonicalProposalId(entry["id"]) });
+    kept.push(entry as unknown as SockState["proposals"][number]);
   }
   if (dropped) {
     warnings.push(
-      `dsck.json dropped ${dropped} proposal ${dropped === 1 ? "entry" : "entries"} without a string id and status`,
+      `sock.json dropped ${dropped} proposal ${dropped === 1 ? "entry" : "entries"} without a string id and status`,
     );
   }
   return kept;
 }
 
-function sanitizeCorrections(raw: unknown, warnings: string[]): DsckState["corrections"] {
+function sanitizeCorrections(raw: unknown, warnings: string[]): SockState["corrections"] {
   if (raw == null) return [];
   if (!Array.isArray(raw)) {
-    warnings.push("dsck.json corrections was not an array; ignored");
+    warnings.push("sock.json corrections was not an array; ignored");
     return [];
   }
-  const kept: NonNullable<DsckState["corrections"]> = [];
+  const kept: NonNullable<SockState["corrections"]> = [];
   let dropped = 0;
   for (const entry of raw) {
     if (
@@ -284,16 +290,16 @@ function sanitizeCorrections(raw: unknown, warnings: string[]): DsckState["corre
       dropped += 1;
       continue;
     }
-    kept.push(entry as unknown as NonNullable<DsckState["corrections"]>[number]);
+    kept.push(entry as unknown as NonNullable<SockState["corrections"]>[number]);
   }
   if (dropped) {
     warnings.push(
-      `dsck.json dropped ${dropped} correction ${dropped === 1 ? "entry" : "entries"} without string fromId, toId, and screenId`,
+      `sock.json dropped ${dropped} correction ${dropped === 1 ? "entry" : "entries"} without string fromId, toId, and screenId`,
     );
   }
-  if (kept.length > DSCI_CORRECTION_CAP) {
-    warnings.push(`dsck.json corrections trimmed to the latest ${DSCI_CORRECTION_CAP}`);
-    return kept.slice(-DSCI_CORRECTION_CAP);
+  if (kept.length > SOCI_CORRECTION_CAP) {
+    warnings.push(`sock.json corrections trimmed to the latest ${SOCI_CORRECTION_CAP}`);
+    return kept.slice(-SOCI_CORRECTION_CAP);
   }
   return kept;
 }
@@ -302,7 +308,7 @@ function clampThreshold(raw: unknown, warnings: string[]): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return 3;
   const floored = Math.floor(raw);
   if (floored < 3) {
-    warnings.push(`dsck.json threshold ${raw} clamped to 3`);
+    warnings.push(`sock.json threshold ${raw} clamped to 3`);
     return 3;
   }
   return floored;
@@ -312,18 +318,18 @@ function clampProposalCap(raw: unknown, warnings: string[]): number | undefined 
   if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
   const floored = Math.floor(raw);
   if (floored > 12) {
-    warnings.push(`dsck.json proposalCap ${raw} clamped to 12`);
+    warnings.push(`sock.json proposalCap ${raw} clamped to 12`);
     return 12;
   }
   if (floored < 1) {
-    warnings.push(`dsck.json proposalCap ${raw} clamped to 1`);
+    warnings.push(`sock.json proposalCap ${raw} clamped to 1`);
     return 1;
   }
   return floored;
 }
 
-export function loadDsck(): DsckState | undefined {
-  const path = dsckPath(!existsSync(dsckPath()));
+export function loadSock(): SockState | undefined {
+  const path = sockPath();
   if (!existsSync(path)) return undefined;
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
@@ -333,8 +339,8 @@ export function loadDsck(): DsckState | undefined {
     return {
       version: 1,
       threshold: clampThreshold(raw["threshold"], warnings),
-      facts: raw["facts"] as DsckState["facts"],
-      freshness: (raw["freshness"] as DsckState["freshness"]) ?? {},
+      facts: raw["facts"] as SockState["facts"],
+      freshness: (raw["freshness"] as SockState["freshness"]) ?? {},
       proposals: sanitizeProposals(raw["proposals"], warnings),
       corrections: sanitizeCorrections(raw["corrections"], warnings),
       ...(proposalCap !== undefined ? { proposalCap } : {}),
@@ -345,23 +351,23 @@ export function loadDsck(): DsckState | undefined {
   }
 }
 
-export function saveDsck(state: DsckState): void {
+export function saveSock(state: SockState): void {
   mkdirSync(storeRoot(), { recursive: true });
-  const persist: DsckState = { ...state };
+  const persist: SockState = { ...state };
   delete persist.warnings;
-  writeFileAtomic(dsckPath(), `${JSON.stringify(persist, null, 2)}\n`);
+  writeFileAtomic(sockPath(), `${JSON.stringify(persist, null, 2)}\n`);
 }
 
-export function readDsck(): DsckState {
-  return loadDsck() ?? emptyDsck();
+export function readSock(): SockState {
+  return loadSock() ?? emptySock();
 }
 
 /**
- * Approved DSCI proposals with who / when from the audit log (newest approval per proposal).
+ * Approved SOCI proposals with who / when from the audit log (newest approval per proposal).
  * A proposal approved without an audit line is skipped: a decision on a handoff sheet always says who and when.
  */
-export function readApprovedDecisions(): Array<{ proposal: DsckState["proposals"][number]; who: string; when: string }> {
-  const approved = readDsck().proposals.filter((p) => p.status === "approved");
+export function readApprovedDecisions(): Array<{ proposal: SockState["proposals"][number]; who: string; when: string }> {
+  const approved = readSock().proposals.filter((p) => p.status === "approved");
   if (!approved.length || !existsSync(bindAuditPath())) return [];
   const last = new Map<string, { who: string; when: string }>();
   for (const line of readFileSync(bindAuditPath(), "utf8").split("\n")) {
@@ -369,7 +375,7 @@ export function readApprovedDecisions(): Array<{ proposal: DsckState["proposals"
     try {
       const row = JSON.parse(line) as { who?: unknown; when?: unknown; proposalId?: unknown; action?: unknown };
       if (row.action === "approve" && typeof row.proposalId === "string" && typeof row.who === "string" && typeof row.when === "string") {
-        last.set(canonicalProposalId(row.proposalId), { who: row.who, when: row.when });
+        last.set(row.proposalId, { who: row.who, when: row.when });
       }
     } catch {
       // A torn line is skipped, never fatal.
@@ -443,6 +449,16 @@ export function fsIngestCheckpointStore(): IngestCheckpointStore {
 }
 
 export function readRecipeOverlay(explicitPath?: string): Recipe[] {
+  const facts = mdilFacts(readConfig());
+  if (facts) {
+    // MDIL tags describe the composition, never Figma master IDs.
+    return parseRecipeFile(facts.recipes.map(({ id, name, order, parts, inside }) => ({
+      id,
+      title: name,
+      notes: inside,
+      slots: (order.length ? order : parts).map(tag => ({ role: tag, hints: [tag] })),
+    })));
+  }
   const path = explicitPath ?? (existsSync(recipesPath()) ? recipesPath() : undefined);
   if (!path) return [];
   if (!existsSync(path)) {
@@ -453,7 +469,11 @@ export function readRecipeOverlay(explicitPath?: string): Recipe[] {
 }
 
 export function loadRecipes(explicitPath?: string): Recipe[] {
-  return mergeRecipes(starterRecipes(), readRecipeOverlay(explicitPath));
+  return activeRecipes(readRecipeOverlay(explicitPath));
+}
+
+function activeRecipes(overlay: Recipe[]): Recipe[] {
+  return usesMdil(readConfig()) ? overlay : mergeRecipes(starterRecipes(), overlay);
 }
 
 const warnedPackFiles = new Set<string>();
@@ -623,7 +643,7 @@ export function readBindRules(explicitPath?: string): BindRulesFile {
   return loadBindRulesLenient(raw, {
     index: loaded?.index,
     workspace: readWorkspace(),
-    dsck: readDsck(),
+    sock: readSock(),
   });
 }
 
@@ -633,6 +653,7 @@ export function writeBindRules(file: BindRulesFile): void {
 }
 
 export function writeRecipeOverlay(recipes: Recipe[]): void {
+  if (usesMdil(readConfig())) throw new Error("MDIL recipes are read-only in Resolve. Confirm recipe changes in MDIL.");
   writeFileAtomic(recipesPath(), `${JSON.stringify(serializeRecipeFile(recipes), null, 2)}\n`);
 }
 
@@ -643,21 +664,21 @@ export function appendBindAudit(line: AuditLine): void {
 
 /**
  * Bind-rules / recipe overlay first, then proposal status, then audit.
- * Variant and deprecation approvals skip file writes besides dsck + audit.
+ * Variant and deprecation approvals skip file writes besides sock + audit.
  */
 export function commitProposalDecision(
   decided: {
-    dsck: DsckState;
+    sock: SockState;
     rules: BindRulesFile;
     audit: AuditLine;
     recipeOverlay?: Recipe[];
     writesRules?: boolean;
     writesRecipes?: boolean;
-  } & Partial<DsciDecision>,
+  } & Partial<SociDecision>,
 ): void {
   if (decided.writesRules !== false) writeBindRules(decided.rules);
   if (decided.writesRecipes && decided.recipeOverlay) writeRecipeOverlay(decided.recipeOverlay);
-  saveDsck(decided.dsck);
+  saveSock(decided.sock);
   appendBindAudit(decided.audit);
 }
 
@@ -666,20 +687,21 @@ export function runProposalDecision(
   action: "approve" | "reject",
   who: string,
   note?: string,
-): DsciDecision {
+): SociDecision {
   const loaded = loadGraph();
-  const decided = applyDsciDecision(
-    readDsck(),
+  const overlay = readRecipeOverlay();
+  const decided = applySociDecision(
+    readSock(),
     readBindRules(),
-    canonicalProposalId(proposalId),
+    proposalId,
     action,
     who,
     new Date().toISOString(),
     {
       index: loaded?.index,
       workspace: readWorkspace(),
-      recipes: loadRecipes(),
-      overlay: readRecipeOverlay(),
+      recipes: activeRecipes(overlay),
+      overlay,
       ...(note !== undefined ? { note } : {}),
     },
   );
@@ -688,14 +710,14 @@ export function runProposalDecision(
 }
 
 export function proposalDecisionBody(
-  decided: DsciDecision,
+  decided: SociDecision,
   action: "approve" | "reject",
   proposalId: string,
 ) {
   return {
     ok: true as const,
     action,
-    proposalId: canonicalProposalId(proposalId),
+    proposalId,
     who: decided.audit.who,
     when: decided.audit.when,
     rules: decided.rules.rules,
@@ -907,7 +929,7 @@ export function clearCache(): void {
   cache.clear();
 }
 
-/** Sync `<project>/.resolve/local` (components, DSCK, DSCI) from this store. Never throws. */
+/** Sync `<project>/.resolve/local` (components, SOCK, SOCI) from this store. Never throws. */
 export function syncProject(force = false): ProjectCopyReport | undefined {
-  return runProjectSync({ cwd: process.cwd(), env: process.env, storeRoot: storeRoot(), graphExists: existsSync(graphPath()) || existsSync(workspacePath()), storeFingerprint, loadIndex: () => loadGraph()?.index, loadDsck, force });
+  return runProjectSync({ cwd: process.cwd(), env: process.env, storeRoot: storeRoot(), graphExists: existsSync(graphPath()) || existsSync(workspacePath()), storeFingerprint, loadIndex: () => loadGraph()?.index, loadSock, force });
 }

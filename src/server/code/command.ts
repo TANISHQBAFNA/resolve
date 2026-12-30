@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { actorName } from "@/core/codeKnowledge/bindRulesFit";
-import { formatCodeMapReport } from "@/core/codeMap/codeMap";
-import { confirmSharedId } from "@/core/verify/draftScore";
+import { actorName } from "@/core/query/bindRulesFit";
+import { formatCodeMapReport } from "@/core/query/codeMap";
 import { namespaceSet } from "@/core/rules/figmaNamespaces";
 import { printJson, strictExit } from "../cliArgs";
 import { confirmComponentPairs, confirmEvidenceTier, proposalsFromReport, readComponentMap, writeDraft } from "../componentMap.ts";
@@ -14,10 +13,10 @@ import { checkTool, codeConfig, mapTool, pickTool, scanTool } from "./mcp.ts";
 import { loadCatalog } from "./scan.ts";
 import type { FigmaMaster } from "./scan.ts";
 import { readRequests, repeatCheck } from "./repeat.ts";
-import { runCodeKnowledge } from "../codeKnowledgeRun.ts";
+import { configure, usesMdil } from "./provider.ts";
 
 export const CODE_USAGE = [
-  "  resolve code scan [--repo <folder or git URL>] [--ref <rev>] [--css <entry.css>] [--theme <file|name>] [--figma <masters.json>] [--list] [--json]",
+  "  resolve code scan [--repo <folder>] [--css <entry.css>] [--theme <file|name>] [--figma <masters.json>] [--list] [--json]",
   "      Learn the coded design system. Saves .resolve/code-catalog.json. Read-only on the repo.",
   '  resolve code pick "<what the screen needs>" [--limit <n>] [--json]',
   "      Real classes, variants, markup and rules for the matching components.",
@@ -25,14 +24,9 @@ export const CODE_USAGE = [
   "      Repeat check: run the requests n times (--rescan rebuilds the catalog each time, --shuffle also reads files in another order)",
   "      and report whether top-1 and the ordered top-3 are identical. With expectations in the file it also reports accuracy.",
   "  resolve code check <file.html> [--json] [--strict]",
-  "      Unknown/deprecated classes, literal colours, unknown tokens, missing stylesheets. Exit 0; with --strict, exit 1 on errors.",
+  "      Unknown/deprecated classes, literal colours, unknown tokens, missing stylesheets. --strict exits 1 on errors.",
+  "  MDIL: resolve brief|pick <request> · configure <component> · check <file.html> [--strict]",
   "  resolve code map   Deprecated spelling of resolve code-map. Alone, same report as code-map --pairs --unmatched. Prints one notice.",
-  "  resolve code knowledge",
-  "      Steps for an AI tool to fill DSCK and DSCI drafts from a local folder or a git URL plus a ref. File:line evidence on every claim.",
-  "  resolve code knowledge check <dsck.json> [--repo <folder or git URL>] [--ref <rev>] [--usage <dsci.json>] [--json]",
-  "      Schema, evidence, and scanner comparison. Each pair is source ai or scanner. Warnings exit 0 and end with next:. Nothing is confirmed.",
-  "  resolve code knowledge confirm --who <name> [--repo <folder>]",
-  "      A person confirms the knowledge draft. Mapping rows stay proposed until code-map --confirm.",
   "  resolve mode",
   "      Which workflow is active (figma, code, both) and why.",
 ].join("\n");
@@ -55,14 +49,14 @@ function linkSections(args: string[]) {
   return { suggest, pairs: suggest || pairs || !asked, unmatched: suggest || unmatched || !asked };
 }
 
-const pairWords = (args: string[]) => words(args, ["--repo", "--css", "--theme", "--limit", "--who", "--ref"]).filter((word) => word.includes("="));
+const pairWords = (args: string[]) => words(args, ["--repo", "--css", "--theme", "--limit", "--who"]).filter((word) => word.includes("="));
 const sameName = (cfg: ResolveConfig) => (name: string) => norm(name, namespaceSet(cfg.figmaNamespaces));
 
 /** Import map plus Figma-to-coded joins. No section flag prints pairs and unmatched. */
 export function runLinkMap(args: string[], graph?: () => FigmaMaster[]): void {
   const json = args.includes("--json");
   const base = readConfig();
-  const cfg = codeConfig({ repoPath: flag(args, "--repo"), cssEntry: flag(args, "--css"), theme: flag(args, "--theme"), ref: flag(args, "--ref") }, base);
+  const cfg = codeConfig({ repoPath: flag(args, "--repo"), cssEntry: flag(args, "--css"), theme: flag(args, "--theme") }, base);
   if (args.includes("--draft") && ["--write", "--confirm", "--deny", "--confirm-evidence"].some((name) => args.includes(name))) {
     throw new Error("Run code-map --draft on its own. Confirm afterwards.");
   }
@@ -100,12 +94,8 @@ export function runLinkMap(args: string[], graph?: () => FigmaMaster[]): void {
     const { catalog, masters } = opened();
     const action = args.includes("--deny") ? "deny" : "confirm";
     const done = confirmComponentPairs({ cfg, pairs: named, action, who, at, masters, components: catalog.components, same });
-    const shared = action === "confirm" ? confirmSharedId({ repo: cfg.repoPath, write: args.includes("--write-id"), pairs: done.updated, components: catalog.components.map((entry) => ({ name: entry.name, dsId: entry.dsId, files: entry.code?.cssFiles ?? [] })), masters }) : [];
-    if (json) printJson({ ...done, ...(shared.length ? { sharedId: shared } : {}) });
-    else {
-      out(`${action === "deny" ? "Denied" : "Confirmed"} ${done.updated.length} pair(s) in ${done.file}${done.skipped ? `, ${done.skipped} unchanged` : ""}.`);
-      for (const line of shared) out(line);
-    }
+    if (json) printJson(done);
+    else out(`${action === "deny" ? "Denied" : "Confirmed"} ${done.updated.length} pair(s) in ${done.file}${done.skipped ? `, ${done.skipped} unchanged` : ""}.`);
     return;
   }
   if (args.includes("--write")) {
@@ -113,12 +103,8 @@ export function runLinkMap(args: string[], graph?: () => FigmaMaster[]): void {
     if (readComponentMap(cfg).exists) {
       const { catalog, masters } = opened();
       const done = confirmComponentPairs({ cfg, pairs: named, action: "confirm", who, at, masters, components: catalog.components, same });
-      const shared = confirmSharedId({ repo: cfg.repoPath, write: args.includes("--write-id"), pairs: done.updated, components: catalog.components.map((entry) => ({ name: entry.name, dsId: entry.dsId, files: entry.code?.cssFiles ?? [] })), masters });
-      if (json) printJson({ ...done, ...(shared.length ? { sharedId: shared } : {}) });
-      else {
-        out(`Confirmed ${done.updated.length} pair(s) in ${done.file}${done.skipped ? `, ${done.skipped} unchanged` : ""}.`);
-        for (const line of shared) out(line);
-      }
+      if (json) printJson(done);
+      else out(`Confirmed ${done.updated.length} pair(s) in ${done.file}${done.skipped ? `, ${done.skipped} unchanged` : ""}.`);
       return;
     }
     const catalog = loadCatalog(cfg);
@@ -134,6 +120,7 @@ export function runLinkMap(args: string[], graph?: () => FigmaMaster[]): void {
     return;
   }
   const imports = report.imports;
+  for (const warning of report.warnings ?? []) out(warning);
   if (imports) {
     out("Import map:");
     out(formatCodeMapReport(imports));
@@ -175,6 +162,7 @@ function words(args: string[], valueFlags: string[]): string[] {
 
 function formatCheck(r: CheckResult): string[] {
   const lines = [`${r.file}: ${r.counts.error} errors, ${r.counts.warn} warnings, ${r.counts.info} info. ${r.classesChecked} classes checked, ${r.localClasses} project-local.`];
+  if (r.warnings) lines.push(...r.warnings);
   const used = Object.entries(r.componentsUsed).sort((a, b) => b[1] - a[1]).slice(0, 12);
   if (used.length) lines.push(`Components used: ${used.map(([n, c]) => `${n} ${c}`).join(", ")}`);
   for (const f of r.findings) lines.push(`  ${f.severity.toUpperCase().padEnd(5)} ${f.rule} L${f.line}${f.count && f.count > 1 ? ` x${f.count}` : ""}: ${f.message}${f.fix ? ` -> ${f.fix}` : ""}`);
@@ -184,7 +172,8 @@ function formatCheck(r: CheckResult): string[] {
 
 export function runModeCommand(): void {
   const cfg = readConfig();
-  const why = { env: "RESOLVE_MODE", config: cfg.configPath ?? "config", inferred: "inferred from repoPath", default: "default (no repoPath set)" }[cfg.modeSource];
+  const inferred = usesMdil(cfg) ? "inferred from mdil" : "inferred from repoPath";
+  const why = { env: "RESOLVE_MODE", config: cfg.configPath ?? "config", inferred, default: "default (no repoPath set)" }[cfg.modeSource];
   out(`mode: ${cfg.mode} (${why})`);
   out(`figma pack: ${includesPack(cfg.mode, "figma") ? "on" : "off"}   code pack: ${includesPack(cfg.mode, "code") ? "on" : "off"}`);
   if (cfg.repoPath) out(`repoPath: ${cfg.repoPath}`);
@@ -197,16 +186,19 @@ export function runModeCommand(): void {
 
 export function runCodeCommand(argv: string[], graph?: () => FigmaMaster[]): void {
   const [sub, ...rest] = argv;
-  if (sub === "knowledge") {
-    runCodeKnowledge(rest);
-    return;
-  }
   const json = rest.includes("--json");
   const base = readConfig();
   const repo = flag(rest, "--repo");
-  const cfg = codeConfig({ repoPath: repo, cssEntry: flag(rest, "--css"), theme: flag(rest, "--theme"), ref: flag(rest, "--ref") }, base);
+  const cfg = codeConfig({ repoPath: repo, cssEntry: flag(rest, "--css"), theme: flag(rest, "--theme") }, base);
   if (base.mode === "figma" && (base.modeSource !== "default" || sub === "scan" || sub === "pick" || sub === "check")) throw new Error(`Tool "${sub === "scan" ? "code_scan" : sub === "pick" ? "code_pick" : sub === "check" ? "code_check" : sub === "map" ? "code_map" : "code"}" is in the code workflow, which is off (mode: ${base.mode}). Set mode to code or both in .resolve/config.json, or RESOLVE_MODE.`);
-  if (!sub || !["scan", "pick", "check", "map"].includes(sub)) {
+  if (usesMdil(cfg) && sub === "configure") {
+    const name = words(rest, ["--repo", "--css", "--theme"]).join(" ");
+    if (!name) throw new Error("Usage: resolve configure <component>");
+    const result = configure(cfg, name);
+    out(JSON.stringify(result, null, json ? undefined : 2));
+    return;
+  }
+  if (!sub || !["scan", "pick", "check", "map", "brief"].includes(sub)) {
     out(CODE_USAGE);
     if (sub) process.exitCode = 1;
     return;
@@ -223,13 +215,13 @@ export function runCodeCommand(argv: string[], graph?: () => FigmaMaster[]): voi
       out(JSON.stringify(result));
       return;
     }
-    out(`${result.components} components (${result.blocks} blocks, ${result.recipes} recipes) from ${result.cssFiles} CSS files and ${result.htmlFiles} HTML files in ${result.repoPath}`);
+    if (result.library) out([result.library.key, ...result.library.warnings].join("\n"));
+    out(`${result.components} components (${result.blocks} blocks, ${result.recipes} recipes)${result.library ? " from MDIL" : ` from ${result.cssFiles} CSS files and ${result.htmlFiles} HTML files in ${result.repoPath}`}`);
     out(`${result.componentClasses} component classes, ${result.globalClasses} global classes, ${result.tokens} tokens (${result.colorTokens} colour)`);
     out(`deprecated: ${result.deprecated.length ? result.deprecated.join(" ") : "none"}`);
     if (result.withFigma) out(`linked to Figma: ${result.withFigma}${result.matchedBy ? ` (${Object.entries(result.matchedBy).map(([k, n]) => `${n} ${k}`).join(", ")})` : ""}`);
-    for (const warning of result.warnings ?? []) process.stderr.write(`warning: ${warning}\n`);
     for (const row of result.list ?? []) out(`  ${row.name} [${row.kind}] ${row.variants} variants`);
-    out(`saved: ${result.saved}`);
+    out(result.saved ? `saved: ${result.saved}` : "MDIL: no local catalog saved.");
     return;
   }
   if (sub === "map") {
@@ -237,8 +229,8 @@ export function runCodeCommand(argv: string[], graph?: () => FigmaMaster[]): voi
     runLinkMap(rest, graph);
     return;
   }
-  if (sub === "pick") {
-    const valueFlags = ["--limit", "--repo", "--css", "--theme", "--file", "--repeat", "--ref"];
+  if (sub === "pick" || sub === "brief") {
+    const valueFlags = ["--limit", "--repo", "--css", "--theme", "--file", "--repeat"];
     const query = words(rest, valueFlags).join(" ");
     const file = flag(rest, "--file");
     const repeat = Number(flag(rest, "--repeat")) || 0;
@@ -260,8 +252,8 @@ export function runCodeCommand(argv: string[], graph?: () => FigmaMaster[]): voi
     if (!query) throw new Error('Usage: resolve code pick "<what the screen needs>"');
     const limit = Number(flag(rest, "--limit")) || 5;
     const result = pickTool(cfg, query, limit);
-    if (json) {
-      out(JSON.stringify(result));
+    if (json || "library" in result) {
+      out(JSON.stringify(result, null, json ? undefined : 2));
       return;
     }
     for (const c of result.components) {
@@ -277,7 +269,7 @@ export function runCodeCommand(argv: string[], graph?: () => FigmaMaster[]): voi
     out(("guidance" in result ? result.guidance : result.message) ?? "");
     return;
   }
-  const file = words(rest, ["--repo", "--css", "--theme", "--ref"])[0];
+  const file = words(rest, ["--repo", "--css", "--theme"])[0];
   if (!file) throw new Error("Usage: resolve code check <file.html>");
   const result: CheckResult = checkTool(cfg, file);
   if (json) out(JSON.stringify(result));

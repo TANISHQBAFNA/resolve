@@ -1,4 +1,4 @@
-import { codeValueWarnings } from "@/core/codeMap/codeValueGaps";
+import { codeValueWarnings } from "@/core/query/codeValueGaps";
 import { byCode, type CatalogEntry, type CodeCatalog } from "./scan.ts";
 import { nameWords, RELATED, stem, tokens } from "./words.ts";
 
@@ -49,6 +49,26 @@ function score(entry: CatalogEntry, terms: Map<string, number>, rarity: (word: s
 export const rankOrder = (a: { total: number; entry: CatalogEntry }, b: { total: number; entry: CatalogEntry }) =>
   Math.round(b.total * 1e6) - Math.round(a.total * 1e6) || (a.entry.kind === b.entry.kind ? 0 : a.entry.kind === "block" ? -1 : 1) || byCode(a.entry.name, b.entry.name);
 
+/** The block a child belongs to in the same source folder: `dt-cell` and `dt-flow-legend` belong to `dt`. */
+export function blockOf(catalog: CodeCatalog, entry: CatalogEntry): CatalogEntry {
+  const home = (e: CatalogEntry) => e.component?.folder ?? e.name;
+  return catalog.components.filter((e) => home(e) === home(entry) && entry.name.startsWith(`${e.name}-`)).sort((a, b) => a.name.length - b.name.length)[0] ?? entry;
+}
+
+/** Unless the query names the child's own part ("table cell"), the block takes the best score in its family and the children follow. */
+function preferBlocks<T extends { entry: CatalogEntry; total: number; matched: string[] }>(catalog: CodeCatalog, ranked: T[], query: string): T[] {
+  const asked = new Set(tokens(query));
+  const best = new Map(ranked.map((r) => [r.entry, r]));
+  for (const child of ranked) {
+    const block = blockOf(catalog, child.entry);
+    const root = best.get(block);
+    if (!root || root === child || tokens(child.entry.name.slice(block.name.length)).some((w) => asked.has(w))) continue;
+    if (child.total > root.total) root.total = child.total;
+    child.total = Math.min(child.total, root.total - 0.01);
+  }
+  return ranked;
+}
+
 export function pickComponents(catalog: CodeCatalog, query: string, limit = 5) {
   const terms = new Map<string, number>();
   for (const word of tokens(query)) {
@@ -58,13 +78,16 @@ export function pickComponents(catalog: CodeCatalog, query: string, limit = 5) {
   // A word found in most components says little; a rare one says more.
   const have = (f: Features, w: string) => f.name.has(w) || f.alias.has(w) || f.variants.has(w) || f.classes.has(w) || f.text.has(w) || f.doc.has(w);
   const rarity = (word: string) => 1 - 0.5 * (catalog.components.filter((e) => have(features(e), word)).length / Math.max(1, catalog.components.length));
-  const ranked = catalog.components
+  const scored = catalog.components
     .map((entry) => ({ entry, ...score(entry, terms, rarity) }))
-    .filter((r) => r.total > 0)
+    .filter((r) => r.total > 0);
+  const ranked = (catalog.facts ? preferBlocks(catalog, scored, query) : scored)
     .sort(rankOrder)
     .slice(0, Math.max(1, Math.min(limit, 12)));
+  const when = catalog.facts?.library.deprecationConditions ?? {};
   const components = ranked.map(({ entry, total, matched }) => {
     const code = entry.code;
+    const fact = entry.component;
     const primary = code?.primary ?? "";
     return {
       name: entry.name,
@@ -72,6 +95,7 @@ export function pickComponents(catalog: CodeCatalog, query: string, limit = 5) {
       score: Math.round(total * 10) / 10,
       matched: [...new Set(matched)],
       description: entry.description,
+      ...(fact && { id: fact.id, canonicalId: fact.canonicalId, slots: fact.slots, events: fact.events, markupLanguage: fact.markupLanguage }),
       ...(entry.status ? { status: entry.status } : {}),
       variants: entry.variants.slice(0, 16),
       ...(code
@@ -81,6 +105,7 @@ export function pickComponents(catalog: CodeCatalog, query: string, limit = 5) {
             css: code.cssFile,
             modifiers: [...(code.modifiers[primary] ?? []), ...Object.entries(code.modifiers).filter(([root]) => root !== primary).flatMap(([, list]) => list)].slice(0, 20),
             ...(code.deprecated.length ? { avoid: code.deprecated.map((c) => `.${c}`) } : {}),
+            ...(code.deprecated.some((c) => when[c]) ? { avoidWhen: Object.fromEntries(code.deprecated.filter((c) => when[c]).map((c) => [`.${c}`, when[c]])) } : {}),
             elements: code.elements.slice(0, 12),
             states: code.states.slice(0, 6),
           }

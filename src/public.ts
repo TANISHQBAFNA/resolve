@@ -11,13 +11,13 @@ export {
   recordFromHandoff,
   type DecisionPick,
   type DecisionRecord,
-} from "./core/decisions/decisionRecord";
+} from "./core/query/decisionRecord";
 
-export type { HandoffComponent, HandoffPack, HandoffScreen } from "./core/handoff/handoff";
+export type { HandoffComponent, HandoffPack, HandoffScreen } from "./core/query/handoff";
 
 export { flag, positionals, printJson, withJsonErrors } from "./server/cliArgs";
 
-export { withCost } from "./core/read/cost";
+export { withCost } from "./core/query/cost";
 
 /** CLI process status. 0 is a written export. 1 is a refused export or a file that could not be written. */
 export const EXIT_OK = 0;

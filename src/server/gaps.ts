@@ -5,8 +5,7 @@ import { storeRoot } from "./store";
 /**
  * Finder gaps: what designers asked recommend for that found nothing, or only a
  * weak match, and screen asks ("inquiry screen") with no mapped screen of that job.
- * One JSON line per ask, local to this store. <store>/scoreboard/ is run history,
- * which resolve-setup's ignore block already keeps out of git.
+ * One JSON line per ask, local to this store.
  */
 
 export type GapResult = "empty" | "weak" | "no-screen";
@@ -23,7 +22,7 @@ export interface GapRow {
 }
 
 export function gapsPath(): string {
-  return join(storeRoot(), "scoreboard", "gaps.jsonl");
+  return join(storeRoot(), "gaps.jsonl");
 }
 
 /** Screen jobs of a screen-ask card that have no mapped screen, when none of its jobs has one. */

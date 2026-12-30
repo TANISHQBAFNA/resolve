@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 const TOKEN_KEYS = ["FIGMA_ACCESS_TOKEN", "FIGMA_TOKEN"] as const;
 const FILE_KEY_KEYS = ["RESOLVE_LIBRARY_FILE_KEY", "FIGMA_LIBRARY_FILE_KEY"] as const;
 /** The server args resolve-setup writes into a project MCP file (MCP_ENTRY in bin/resolve-setup.mjs). */
-const SETUP_ARGS = JSON.stringify(["-y", "-p", "github:TANISHQBAFNA/resolve#v0.2.0", "resolve-mcp"]);
+const SETUP_ARGS = JSON.stringify(["-y", "-p", "github:TANISHQBAFNA/resolve#v0.1.3", "resolve-mcp"]);
 
 const HOW_TO_SET =
   "Set the missing one in the plugin settings. Do not paste it into a project file. " +
@@ -71,10 +71,7 @@ function setupServer(file: string): boolean {
       mcpServers?: { resolve?: { command?: unknown; args?: unknown; env?: unknown } };
     };
     const server = doc.mcpServers?.resolve;
-    const args = JSON.stringify(server?.args);
-    const released = server?.command === "npx" && args === SETUP_ARGS;
-    const built = typeof server?.command === "string" && server.command.length > 0 && args.endsWith('/dist-server/mcp.mjs"]');
-    if (!released && !built) return false;
+    if (server?.command !== "npx" || JSON.stringify(server.args) !== SETUP_ARGS) return false;
     const env = server.env && typeof server.env === "object" ? server.env : {};
     return ![...TOKEN_KEYS, ...FILE_KEY_KEYS].some((key) => key in env);
   } catch {

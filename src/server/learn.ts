@@ -28,15 +28,15 @@ import {
   type LearnUnit,
   type LearnUnitMaster,
 } from "@/core/ingestion/learnLibrary";
-import { unwrapLibraryList } from "@/core/recommend/recommendContext";
-import { applyFreshness, emptyDsck, type RemovedMaster } from "@/core/codeKnowledge/dsck";
+import { unwrapLibraryList } from "@/core/query/recommendContext";
+import { applyFreshness, emptySock, type RemovedMaster } from "@/core/query/sock";
 import {
   loadFileGraph,
   loadLearnCheckpoint,
-  loadDsck,
+  loadSock,
   saveIngestedFile,
   saveLearnCheckpoint,
-  saveDsck,
+  saveSock,
   storeInfo,
 } from "./store";
 
@@ -279,9 +279,9 @@ export function learnLibrary(input: LearnInput): LearnResult {
   };
   saveLearnCheckpoint(nextCheckpoint);
 
-  const priorRemoved = loadDsck()?.freshness[fileKey]?.removed ?? [];
+  const priorRemoved = loadSock()?.freshness[fileKey]?.removed ?? [];
   const nextRemoved = uniqueRemovedMasters([...priorRemoved, ...removed]);
-  const dsck = applyFreshness(loadDsck() ?? emptyDsck(), [
+  const sock = applyFreshness(loadSock() ?? emptySock(), [
     {
       fileKey,
       lastModified: input.lastModified,
@@ -291,9 +291,9 @@ export function learnLibrary(input: LearnInput): LearnResult {
       removed: nextRemoved,
     },
   ]);
-  const row = dsck.freshness[fileKey];
+  const row = sock.freshness[fileKey];
   if (row) {
-    dsck.freshness[fileKey] = {
+    sock.freshness[fileKey] = {
       ...row,
       stale: false,
       delta: remaining.map((unit) => ({
@@ -305,7 +305,7 @@ export function learnLibrary(input: LearnInput): LearnResult {
       removed: nextRemoved,
     };
   }
-  saveDsck(dsck);
+  saveSock(sock);
 
   const gaps = learnGaps(graph, catalog != null);
   const realComponents = realLearnedComponentCount(graph, fileKey);
@@ -326,7 +326,7 @@ export function learnLibrary(input: LearnInput): LearnResult {
       : productRole
         ? productHint
         : gaps[0]?.hint ??
-          `${progress}. DSCK updated (${graph.nodes.length} nodes). Next: recipe or recommend. Do not Read graph.json. Store ${storeInfo().path}`;
+          `${progress}. SOCK updated (${graph.nodes.length} nodes). Next: recipe or recommend. Do not Read graph.json. Store ${storeInfo().path}`;
   return {
     learned: !libraryMiss && !productMiss,
     fileKey,

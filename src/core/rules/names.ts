@@ -1,6 +1,6 @@
 import type { GraphNode } from "@/core/model/graph";
 
-/** Letters and digits only, lowercased. Scoreboard and recommend share this fold. */
+/** Letters and digits only, lowercased. */
 export function collapseName(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
@@ -41,7 +41,7 @@ export function nameTokens(text: string): string[] {
 
 /**
  * Nouns that do not name a specific component.
- * Cousin check, DSCI, and the scoreboard share this set.
+ * Cousin check and SOCI share this set.
  * Recommend and recipe keep their own stopword lists.
  */
 export function sharedNameTokens(

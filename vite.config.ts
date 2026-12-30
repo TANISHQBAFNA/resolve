@@ -1,4 +1,5 @@
-import { defineConfig } from "vite";
+/// <reference types="vitest" />
+import { defineConfig } from "vitest/config";
 import { createServer as createViteServer } from "vite";
 import type { Plugin, PreviewServer, ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
@@ -24,29 +25,10 @@ function sendGovernanceError(res: { statusCode: number; setHeader: (k: string, v
 
 type ReadOnlyApi = {
   governanceView?: () => unknown;
-  scoreboardView?: (env?: NodeJS.ProcessEnv, workspace?: string) => unknown;
 };
 
-function scoreboardWorkspaceQuery(url?: string): string | undefined {
-  const query = url?.split("?")[1];
-  if (!query) return undefined;
-  const value = new URLSearchParams(query).get("workspace")?.trim();
-  return value || undefined;
-}
-
-function readOnlyApiPath(url?: string): "/api/governance" | "/api/scoreboard" | undefined {
-  const path = url?.split("?")[0];
-  if (path === "/api/governance" || path === "/api/scoreboard") return path;
-  return undefined;
-}
-
-function viewForPath(
-  mod: ReadOnlyApi,
-  path: "/api/governance" | "/api/scoreboard",
-  url?: string,
-): unknown {
-  if (path === "/api/governance") return mod.governanceView?.();
-  return mod.scoreboardView?.(process.env, scoreboardWorkspaceQuery(url));
+function isGovernanceApiPath(url?: string): boolean {
+  return url?.split("?")[0] === "/api/governance";
 }
 
 function governanceApiPlugin(): Plugin {
@@ -55,19 +37,14 @@ function governanceApiPlugin(): Plugin {
     name: "resolve-governance-api",
     configureServer(server: ViteDevServer) {
       server.middlewares.use((req, res, next) => {
-        const path = readOnlyApiPath(req.url);
-        if (!path) {
+        if (!isGovernanceApiPath(req.url)) {
           next();
           return;
         }
         void (async () => {
           try {
-            const [governance, scoreboard] = await Promise.all([
-              server.ssrLoadModule("/src/server/governance.ts") as Promise<ReadOnlyApi>,
-              server.ssrLoadModule("/src/server/scoreboardView.ts") as Promise<ReadOnlyApi>,
-            ]);
-            const mod = path === "/api/governance" ? governance : scoreboard;
-            sendGovernance(res, viewForPath(mod, path, req.url));
+            const governance = (await server.ssrLoadModule("/src/server/governance.ts")) as ReadOnlyApi;
+            sendGovernance(res, governance.governanceView?.());
           } catch (error) {
             sendGovernanceError(res, error);
           }
@@ -87,14 +64,12 @@ function governanceApiPlugin(): Plugin {
         return vite.ssrLoadModule(specifier) as Promise<ReadOnlyApi>;
       };
       server.middlewares.use((req, res, next) => {
-        const path = readOnlyApiPath(req.url);
-        if (!path) {
+        if (!isGovernanceApiPath(req.url)) {
           next();
           return;
         }
-        const specifier = path === "/api/governance" ? "/src/server/governance.ts" : "/src/server/scoreboardView.ts";
-        void loadModule(specifier)
-          .then((mod) => sendGovernance(res, viewForPath(mod, path, req.url)))
+        void loadModule("/src/server/governance.ts")
+          .then((mod) => sendGovernance(res, mod.governanceView?.()))
           .catch((error) => sendGovernanceError(res, error));
       });
     },
@@ -128,5 +103,10 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/api\/figma/, ""),
       },
     },
+  },
+  test: {
+    environment: "node",
+    include: ["tests/**/*.test.ts", "addons/**/*.test.ts"],
+    setupFiles: ["tests/noAmbientStore.ts"],
   },
 });

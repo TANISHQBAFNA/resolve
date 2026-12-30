@@ -12,16 +12,12 @@ if (nodeVersionTooOld(process.version)) {
  * --global is Claude only (~/.claude skill and ~/.claude/CLAUDE.md). Cursor has no
  * global rules folder; its rule stays in the project.
  * Also the slash commands (commands/*.md): .claude/commands for Claude Code, .cursor/commands for Cursor.
- * The legacy handoff command lives outside that directory and is copied only when RESOLVE_HANDOFF=1.
  * Re-runs only change a complete marked block. --uninstall removes only what Resolve wrote. Does not read tokens or other secrets.
  */
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bindCommandText, MCP_ENTRY, runtimeFor } from "./install-runtime.mjs";
-
-export { MCP_ENTRY };
 
 export const BEGIN = "<!-- resolve-setup:begin -->";
 export const END = "<!-- resolve-setup:end -->";
@@ -38,7 +34,7 @@ export const CLAUDE_BLOCK = [
   "",
   "Resolve works best when the Figma MCP connection is active and a design system, library, or existing screens are learned. If either is missing, tell the user in plain words what is missing and how to add it. Connect Figma in this app, then map the file with learn_library. Do not guess. Do not invent components.",
   "",
-  "Map the file first. Set context before any component pick from the requirements or FSD: product, journey, audience, and a11y. The agent reads that document; Resolve does not. Do not ask for those four. Leave a field off when the document does not say it. Do not invent a product. A context pack is optional and matches only an exact product, and an exact journey when the document gives one. On a screen request, call brief before recommend (at most 3 questions). Then recipe, recommend, get_example, verify_frame, and check_cousins when a library and a product file are linked. To choose and configure components for a screen, load the resolve-configure skill and guidelines.md. Place only returned figmaNodeIds. An empty recommend means stop. Resolve is read-only.",
+  "Map the file first. Set context before any component pick from the requirements or FSD: product, journey, audience, and a11y. The agent reads that document; Resolve does not. Do not ask for those four. Leave a field off when the document does not say it. Do not invent a product. A context pack is optional and matches only an exact product, and an exact journey when the document gives one. On a screen request, call brief before recommend (at most 3 questions). Then recipe, recommend, get_example, verify_frame, and check_cousins when a library and a product file are linked. Place only returned figmaNodeIds. An empty recommend means stop. Resolve is read-only.",
   "",
 ].join("\n");
 
@@ -207,15 +203,10 @@ export const GIT_CACHE = [
   ".resolve/GRAPH_REPORT.md",
   ".resolve/index.json",
   ".resolve/code-catalog.json",
-  ".resolve/scoreboard/*",
-  "!.resolve/scoreboard/phrases/",
-  "!.resolve/scoreboard/phrases/**",
-  "!.resolve/scoreboard/golden/",
-  "!.resolve/scoreboard/golden/**",
+  ".resolve/gaps.jsonl",
   ".resolve/learn/",
   ".resolve/ingest/",
   ".resolve/setup-record.json",
-  ".resolve/local/",
 ];
 /** Team knowledge. Never an ignore path. */
 export const GIT_TEAM = [
@@ -228,10 +219,10 @@ export const GIT_TEAM = [
   "icon-libraries.json",
   "library-rules.json",
   "workspace.json",
-  "dsck.json",
+  "sock.json",
 ];
 export const GIT_BLOCK = [
-  `# Learned cache. Rebuild it with /design-system. Commit team files in .resolve/: ${GIT_TEAM.join(", ")}. dsck.json holds decisions. Also commit scoreboard/phrases/ and scoreboard/golden/ (team phrase sets and the golden file from score --init). Run history under scoreboard/ stays ignored.`,
+  `# Learned cache. Rebuild it with /design-system. Commit team files in .resolve/: ${GIT_TEAM.join(", ")}. sock.json holds decisions.`,
   ...GIT_CACHE,
 ].join("\n");
 
@@ -260,25 +251,15 @@ export function ignoresWholeResolveStore(text) {
   });
 }
 
+/** The one server entry Resolve adds. Same command everywhere (Cursor, Claude Code, Codex). */
+export const MCP_ENTRY = { command: "npx", args: ["-y", "-p", "github:TANISHQBAFNA/resolve#v0.1.3", "resolve-mcp"] };
+
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function argsEqual(entry, expected) {
-  return isPlainObject(entry) && entry.command === expected.command && JSON.stringify(entry.args) === JSON.stringify(expected.args);
-}
-
-/** The entry this install would write, plus the published pin a checkout replaces. */
-function ownedEntry(entry, runtime) {
-  return argsEqual(entry, runtime.mcp) || (runtime.kind === "checkout" && argsEqual(entry, MCP_ENTRY));
-}
-
-function runtimeOrRelease(root) {
-  try {
-    return runtimeFor(root);
-  } catch {
-    return { kind: "release", mcp: { command: MCP_ENTRY.command, args: [...MCP_ENTRY.args] }, cli: "", setup: "" };
-  }
+function sameEntry(entry) {
+  return isPlainObject(entry) && entry.command === MCP_ENTRY.command && JSON.stringify(entry.args) === JSON.stringify(MCP_ENTRY.args);
 }
 
 function skipJsonString(raw, start) {
@@ -437,9 +418,8 @@ function insertResolveText(raw, entry) {
  * Backs off (skip) when the file is not a JSON object we can safely edit.
  * @returns {{ action: "create" | "update" | "unchanged" | "skip", text: string, note?: string }}
  */
-export function installMcp(current, { claude = false, force = false, root = packageRoot } = {}) {
-  const runtime = runtimeFor(root);
-  const entry = claude ? { type: "stdio", ...runtime.mcp, env: {} } : { ...runtime.mcp };
+export function installMcp(current, { claude = false, force = false } = {}) {
+  const entry = claude ? { type: "stdio", ...MCP_ENTRY, env: {} } : { ...MCP_ENTRY };
   const blank = current == null || current.trim() === "";
   if (blank) return { action: "create", text: writeJson({ mcpServers: { resolve: entry } }, { indent: 2, ending: "\n" }) };
   const raw = current.replace(/^\uFEFF/, "");
@@ -454,9 +434,8 @@ export function installMcp(current, { claude = false, force = false, root = pack
   }
   const servers = isPlainObject(doc.mcpServers) ? doc.mcpServers : {};
   if (servers.resolve !== undefined) {
-    if (argsEqual(servers.resolve, runtime.mcp)) return { action: "unchanged", text: current };
-    const staleRelease = runtime.kind === "checkout" && argsEqual(servers.resolve, MCP_ENTRY);
-    if (!force && !staleRelease) {
+    if (sameEntry(servers.resolve)) return { action: "unchanged", text: current };
+    if (!force) {
       return { action: "skip", text: current, note: " (left alone: it already has a different resolve entry; --force replaces only that entry)" };
     }
   }
@@ -512,23 +491,6 @@ export function shippedCommands(root = packageRoot) {
     .filter((file) => file.endsWith(".md"))
     .sort()
     .map((file) => ({ name: file.replace(/\.md$/, ""), text: readFileSync(join(dir, file), "utf8") }));
-}
-
-/** The developer export command. Not in commands/, so a plugin install of that folder does not publish it. */
-export function legacyHandoffCommand(root = packageRoot) {
-  const path = join(root, "legacy", "commands", "handoff.md");
-  if (!existsSync(path)) return undefined;
-  return { name: "handoff", text: readFileSync(path, "utf8") };
-}
-
-/** Default commands, plus the legacy export only when RESOLVE_HANDOFF=1. */
-export function commandsToInstall(root = packageRoot, env = process.env) {
-  const commands = shippedCommands(root);
-  if (env["RESOLVE_HANDOFF"]?.trim() === "1") {
-    const legacy = legacyHandoffCommand(root);
-    if (legacy) commands.push(legacy);
-  }
-  return commands;
 }
 
 /** Cursor commands are plain markdown with no front matter; the user's words follow the command. */
@@ -621,13 +583,11 @@ export function planUninstall({ cwd, home, global: isGlobal, root = packageRoot 
   const base = isGlobal ? home : cwd;
   const opts = { cwd, home, global: isGlobal };
   const record = loadRecord(opts);
-  const names = [...shippedCommands(root).map((c) => c.name), "handoff"];
+  const names = shippedCommands(root).map((c) => c.name);
   const owned = [
-    ...(isGlobal ? [] : [join(cwd, ".cursor", "rules", "resolve.mdc"), ...PACKS.map((p) => join(cwd, ".cursor", "rules", `resolve-${p}.mdc`)), join(cwd, ".cursor", "rules", "resolve-configure.mdc")]),
+    ...(isGlobal ? [] : [join(cwd, ".cursor", "rules", "resolve.mdc"), ...PACKS.map((p) => join(cwd, ".cursor", "rules", `resolve-${p}.mdc`))]),
     join(base, ".claude", "skills", "resolve", "SKILL.md"),
     ...PACKS.map((p) => join(base, ".claude", "skills", `resolve-${p}`, "SKILL.md")),
-    join(base, ".claude", "skills", "resolve-configure", "SKILL.md"),
-    join(base, ".claude", "skills", "resolve-configure", "guidelines.md"),
     ...names.map((n) => join(base, ".claude", "commands", `${n}.md`)),
     ...(isGlobal ? [] : names.map((n) => join(cwd, ".cursor", "commands", `${n}.md`))),
     isGlobal ? join(home, ".claude", "CLAUDE.md") : join(cwd, "CLAUDE.md"),
@@ -666,7 +626,7 @@ export function planUninstall({ cwd, home, global: isGlobal, root = packageRoot 
       } catch {
         continue;
       }
-      if (!isPlainObject(doc) || !isPlainObject(doc.mcpServers) || !ownedEntry(doc.mcpServers.resolve, runtimeOrRelease(root))) continue;
+      if (!isPlainObject(doc) || !isPlainObject(doc.mcpServers) || !sameEntry(doc.mcpServers.resolve)) continue;
       const { resolve: _gone, ...others } = doc.mcpServers;
       const created = record.created.includes(path);
       const original = record.originals[path];
@@ -733,7 +693,6 @@ export function runUninstall(opts) {
 }
 
 export function runSetup({ cwd, home, global: isGlobal, dryRun, force = false, packageRoot: root = packageRoot }) {
-  const runtime = runtimeFor(root);
   const base = isGlobal ? home : cwd;
   const claudePath = isGlobal ? join(home, ".claude", "CLAUDE.md") : join(cwd, "CLAUDE.md");
   const ruleSrc = readFileSync(join(root, "rules", "resolve.mdc"), "utf8");
@@ -748,26 +707,23 @@ export function runSetup({ cwd, home, global: isGlobal, dryRun, force = false, p
       const packRule = join(cwd, ".cursor", "rules", `resolve-${pack}.mdc`);
       planned.push({ path: packRule, ...installOwned(readOrNull(packRule), readFileSync(join(root, "rules", `resolve-${pack}.mdc`), "utf8"), force) });
     }
-    const configureRule = join(cwd, ".cursor", "rules", "resolve-configure.mdc");
-    planned.push({ path: configureRule, ...installOwned(readOrNull(configureRule), readFileSync(join(root, "rules", "resolve-configure.mdc"), "utf8"), force) });
   }
   // Project files only. User-level files (~/.claude.json, ~/.cursor, ~/.codex) are never written.
   if (!isGlobal) {
     const cursorMcp = join(cwd, ".cursor", "mcp.json");
     const claudeMcp = join(cwd, ".mcp.json");
     planned.push(
-      { path: cursorMcp, ...installMcp(readOrNull(cursorMcp), { force, root }) },
-      { path: claudeMcp, ...installMcp(readOrNull(claudeMcp), { claude: true, force, root }) },
+      { path: cursorMcp, ...installMcp(readOrNull(cursorMcp), { force }) },
+      { path: claudeMcp, ...installMcp(readOrNull(claudeMcp), { claude: true, force }) },
     );
   }
   // Slash commands. A command file you wrote yourself (no Resolve markers) is kept unless --force.
-  for (const command of commandsToInstall(root)) {
+  for (const command of shippedCommands(root)) {
     const claudeCommand = join(base, ".claude", "commands", `${command.name}.md`);
-    const bound = bindCommandText(command.text, runtime);
-    planned.push({ path: claudeCommand, command: true, ...installOwned(readOrNull(claudeCommand), bound, force) });
+    planned.push({ path: claudeCommand, command: true, ...installOwned(readOrNull(claudeCommand), command.text, force) });
     if (!isGlobal) {
       const cursorPath = join(cwd, ".cursor", "commands", `${command.name}.md`);
-      planned.push({ path: cursorPath, command: true, ...installOwned(readOrNull(cursorPath), cursorCommand(bound), force) });
+      planned.push({ path: cursorPath, command: true, ...installOwned(readOrNull(cursorPath), cursorCommand(command.text), force) });
     }
   }
   const skillPath = join(base, ".claude", "skills", "resolve", "SKILL.md");
@@ -776,10 +732,6 @@ export function runSetup({ cwd, home, global: isGlobal, dryRun, force = false, p
     const packSkill = join(base, ".claude", "skills", `resolve-${pack}`, "SKILL.md");
     planned.push({ path: packSkill, ...installOwned(readOrNull(packSkill), readFileSync(join(root, "skills", `resolve-${pack}`, "SKILL.md"), "utf8"), force) });
   }
-  const configureSkill = join(base, ".claude", "skills", "resolve-configure", "SKILL.md");
-  const configureGuide = join(base, ".claude", "skills", "resolve-configure", "guidelines.md");
-  planned.push({ path: configureSkill, ...installOwned(readOrNull(configureSkill), readFileSync(join(root, "skills", "resolve-configure", "SKILL.md"), "utf8"), force) });
-  planned.push({ path: configureGuide, ...installOwned(readOrNull(configureGuide), readFileSync(join(root, "skills", "resolve-configure", "guidelines.md"), "utf8"), force) });
   planned.push({ path: claudePath, ...installClaude(readOrNull(claudePath)) });
   if (!isGlobal) {
     const gitPath = join(cwd, ".gitignore");
@@ -928,9 +880,8 @@ function main() {
     else if (arg === "--yes" || arg === "-y") yes = true;
     else if (arg === "--uninstall") uninstall = true;
     else if (arg === "--help" || arg === "-h") {
-      const slash = ["/design-system", "/find", "/brief", "/configure", "/check", "/parts", ...(process.env["RESOLVE_HANDOFF"]?.trim() === "1" ? ["/handoff"] : []), "/code-map", "/spec", "/resolve-status"].join(" ");
       process.stdout.write(
-        `Usage: resolve-setup [--dry-run] [--global] [--yes] [--force] [--uninstall]\nInstalls the Cursor rules and Claude skills (core, Figma pack, code pack), a marked CLAUDE.md block, the slash commands (.claude/commands and .cursor/commands: ${slash}, and for code /learn-code /pick-code /check-html), and adds the Resolve server to this project's .cursor/mcp.json and .mcp.json (other servers are kept; a file that is not valid JSON is left alone).\n--global writes into the home folder (~/.claude). It prints the paths and exits unless you pass --yes. It does not write MCP files.\n--force replaces a file that has no Resolve markers, or a different resolve entry in an MCP file.\nIt never writes ~/.claude.json, ~/.cursor or ~/.codex.\nRun it again to update: only files and blocks Resolve wrote are rewritten. A command or rule file you wrote yourself is kept.\n--uninstall removes only what Resolve wrote (its marked blocks and files, and its own resolve entry in the MCP files). Your own files and text stay.\n`,
+        "Usage: resolve-setup [--dry-run] [--global] [--yes] [--force] [--uninstall]\nInstalls the Cursor rules and Claude skills (core, Figma pack, code pack), a marked CLAUDE.md block, the slash commands (.claude/commands and .cursor/commands: /design-system /find /brief /check /parts /handoff /code-map /spec /resolve-status, and for code /learn-code /pick-code /check-html), and adds the Resolve server to this project's .cursor/mcp.json and .mcp.json (other servers are kept; a file that is not valid JSON is left alone).\n--global writes into the home folder (~/.claude). It prints the paths and exits unless you pass --yes. It does not write MCP files.\n--force replaces a file that has no Resolve markers, or a different resolve entry in an MCP file.\nIt never writes ~/.claude.json, ~/.cursor or ~/.codex.\nRun it again to update: only files and blocks Resolve wrote are rewritten. A command or rule file you wrote yourself is kept.\n--uninstall removes only what Resolve wrote (its marked blocks and files, and its own resolve entry in the MCP files). Your own files and text stay.\n",
       );
       return;
     } else {

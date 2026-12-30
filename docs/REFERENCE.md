@@ -6,7 +6,7 @@ This is the full manual. The [README](../README.md) is the short visual tour. Ev
 - [Slash commands in detail](#slash-commands-in-detail)
 - [How it works in detail](#how-it-works-in-detail)
 - [Check that a screen uses the library properly](#check-that-a-screen-uses-the-library-properly)
-- [Check that Resolve understands your words](#check-that-resolve-understands-your-words)
+- [See what Resolve could not answer](#see-what-resolve-could-not-answer)
 - [Questions designers ask](#questions-designers-ask)
 - [Words used here](#words-used-here)
 - [For engineers and testers](#for-engineers-and-testers) (every command, config files, retired parts, accuracy, limits, FAQ, developer setup)
@@ -213,11 +213,14 @@ Once Resolve is installed, type these in the chat of Claude Code or Cursor. Each
 | `/brief <screen>` | Before it picks parts for a screen, Resolve asks at most 3 multiple-choice questions. It only asks when the answer would change the component. The choices are real parts from the library you learned. | The questions, or a ready answer with the assumptions and the parts to use. "Just build" skips the questions and shows what was assumed. |
 | `/check <link>` | Resolve checks a finished screen. | Three short lists: **Retired** (old components still on the screen), **Wrong** (a lookalike from the wrong family) and **Unknown** (not in the library). Or "passed". |
 | `/parts <link>` | What's on this screen and its code twin (or unmapped). For example a link to the Acme "Send money" screen. | Each component on the screen, its Figma id, and its code twin, or the word unmapped. |
+| `/handoff <link>` | The developer build sheet for that screen. | Every component with its Figma id and code, the parts inside, which recipe slots are filled, the check result and open questions. Or the reason it refused. |
 | `/resolve-status` | One short answer about this project. | Which libraries are loaded, when each was learned, its version if known, whether the Figma token is set, whether the always-on rule is installed, and what to do next. |
 | `/spec <link>` | Which real component each requirement in a Figma spec maps to. | Mapped parts with their Figma id and file key, weak matches marked weak, no-match lines, and the product, journey, audience and accessibility level the spec states. Never an invented part. See [Figma specs](#figma-specs). |
 | `/learn-code <repo>` | Resolve scans the coded design system in the repo. | Component, class and token counts, and the deprecated classes. |
 | `/pick-code <need>` | Resolve picks coded components for a screen need, for example `/pick-code transaction table with pagination`. | The components with their classes, modifiers, markup and `avoid` list. Or "no match"; it never invents a class. |
 | `/check-html <file>` | Resolve checks an HTML screen against the coded design system. | Errors and warnings with line numbers, and the components used. |
+
+A delivery-process ticket, if your team uses one, calls `/handoff` for the build sheet. It does not replace that command.
 
 ### Brief a screen
 
@@ -233,36 +236,36 @@ Resolve does not ask what kind of screen it is. That question did not help choos
 
 It asks only when the request fits something in the library, and only when the answer would change the component. Fit comes from `recommend`'s own ranking, so "data tables" fits Data Table. A request that fits nothing, including a typo-heavy one, gets no questions and says "No match", with what to try next. A recipe whose slots find no part says the same. A saved recipe, an approved screen decision, or a single fitting component also asks nothing. When no saved recipe fits and compose would build a recipe from the parts named, the result also has `composeOffer`: an offer to run `recipe --compose`. When a saved recipe already has those parts or that title, it has `savedRecipe` instead. Brief never composes by itself.
 
-"Just build", "go ahead and build", "no need to ask", and "without asking" anywhere in the request ("make the stat blocks without asking") ask nothing. If nothing fits, there are no candidates.
+"Just build", "go ahead and build", "no need to ask", and "without asking" anywhere in the request ("make the stat blocks without asking") ask nothing. If nothing fits, there are no candidates. Parts that a handoff adds from your answers are marked `to-add`, with no placed count.
 
-Pass an answer with `--answer shape=table`. States can repeat: `--answer states=empty --answer states=error`. Topics are `shape`, `states`, and `platform`. At most 3 answers. An unknown topic, an unknown option, an empty value, a duplicate, or a fourth answer is an error. The same answers change the parts on `recommend`. Resolve does not ask who the person is, what the visual style should be, or about a ticket or a regulation.
+Pass an answer with `--answer shape=table`. States can repeat: `--answer states=empty --answer states=error`. Topics are `shape`, `states`, and `platform`. At most 3 answers. An unknown topic, an unknown option, an empty value, a duplicate, or a fourth answer is an error. The same answers change the parts on `recommend` and on the handoff sheet. Resolve does not ask who the person is, what the visual style should be, or about a ticket or a regulation.
 
 Setup (`resolve-setup`) puts these files in your project: `.claude/commands/` for Claude Code and `.cursor/commands/` for Cursor. Your AI tool shows them when you type `/`. Codex has no project commands; with Codex, say the same thing in words ("check this screen with Resolve: link"). Other tools can read the same commands as MCP prompts. To update them, run setup again. To remove everything Resolve added, ask your AI tool to run `resolve-setup --uninstall`; your own files and text stay.
 
 If a command cannot finish, you get one plain sentence and what to do next. You never see a stack trace. That covers a bad Figma link, a missing or expired token, a View-only seat, no design system learned yet, and Resolve not installed.
 
-Two kinds of files live in `.resolve/` on your computer. **Team files** are the ones your team wrote: recipes, context packs, the code map, decisions, bind rules, synonyms, phrase sets (`scoreboard/phrases/`) and golden files (`scoreboard/golden/`, including the file `score --init` writes). Those belong in the project. The **learned cache** is rebuilt by `/design-system`. Setup ignores that cache (`.resolve/graph.json`, `.resolve/files/`, `.resolve/learn/`, `.resolve/ingest/`, `.resolve/GRAPH_REPORT.md`, `.resolve/index.json`, `.resolve/setup-record.json`) and scoreboard run history (`.resolve/scoreboard/*`). A line in `.gitignore` that ignores the whole `.resolve` folder (`.resolve`, `.resolve/`, `.resolve/*`, or the same idea with `**`) also hides the team files; remove that line if you want them saved with the project.
+Two kinds of files live in `.resolve/` on your computer. **Team files** are the ones your team wrote: recipes, context packs, the code map, decisions, bind rules, synonyms. Those belong in the project. The **learned cache** is rebuilt by `/design-system`. Setup ignores that cache (`.resolve/graph.json`, `.resolve/files/`, `.resolve/learn/`, `.resolve/ingest/`, `.resolve/GRAPH_REPORT.md`, `.resolve/index.json`, `.resolve/setup-record.json`, `.resolve/gaps.jsonl`). A line in `.gitignore` that ignores the whole `.resolve` folder (`.resolve`, `.resolve/`, `.resolve/*`, or the same idea with `**`) also hides the team files; remove that line if you want them saved with the project.
 
 ## How it works in detail
 
-### What a DSMCK is
+### What an MSOCK is
 
-**In plain words:** Resolve keeps two things. **DSCK** (DS of Connected Knowledge) is the facts: what each of your components is. **DSCI** (DS of Connected Intelligence) is the instructions: how to use them on a screen. **DSMCK** (DS Master Connected Knowledge) is just the name for both together. You never need these words to use Resolve.
+**In plain words:** Resolve keeps two things. **SOCK** is the facts: what each of your components is. **SOCI** is the instructions: how to use them on a screen. **MSOCK** is just the name for both together. You never need these words to use Resolve.
 
-Resolve is a design-system **DSMCK**: **DSCK** knowledge plus **DSCI** instructions, packed so that an AI can get the right component and the right context to design a screen.
+Resolve is a design-system **MSOCK**: **SOCK** knowledge plus **SOCI** instructions, packed so that an AI can get the right component and the right context to design a screen.
 
 | Part | What it holds | Where it lives | Example (Acme) |
 | --- | --- | --- | --- |
-| **DSCK** (DS of Connected Knowledge) | The facts about your library: every component, its variants and properties with allowed values and defaults, real examples of it on screens, which parts are retired, which screens used it and passed the check, and (when the team maps it) its React or other code twin. | The learned graph and DSCK facts in your store (`.resolve/`), plus your team files (code map, synonyms). | Payee picker = Avatar + Button. Code: `AcmePayeePickerComponent`, `<acme-payee-picker>`. |
-| **DSCI** (DS of Connected Intelligence) and instructions | How the AI must use that knowledge: the always-on "ask Resolve first" rule, screen recipes, context from the requirements, human bind rules, and DSCI's suggested rules and recipes (a person approves each one). | `rules/resolve.mdc`, `rules/resolve-figma.mdc`, `skills/resolve/SKILL.md`, `skills/resolve-figma/SKILL.md`, the slash commands, `.resolve/recipes.json`, `.resolve/bind-rules.json`, `.resolve/context-packs.json`, approved DSCI decisions. | "On the pay step, use Button." "A Send money screen needs a payee picker, an amount field and a primary button." |
+| **SOCK** (System of Connected Knowledge) | The facts about your library: every component, its variants and properties with allowed values and defaults, real examples of it on screens, which parts are retired, which screens used it and passed the check, and (when the team maps it) its React or other code twin. | The learned graph and SOCK facts in your store (`.resolve/`), plus your team files (code map, synonyms). | Payee picker = Avatar + Button. Code: `AcmePayeePickerComponent`, `<acme-payee-picker>`. |
+| **SOCI** (System of Connected Intelligence) and instructions | How the AI must use that knowledge: the always-on "ask Resolve first" rule, screen recipes, context from the requirements, human bind rules, and SOCI's suggested rules and recipes (a person approves each one). | `rules/resolve.mdc`, `rules/resolve-figma.mdc`, `skills/resolve/SKILL.md`, `skills/resolve-figma/SKILL.md`, the slash commands, `.resolve/recipes.json`, `.resolve/bind-rules.json`, `.resolve/context-packs.json`, approved SOCI decisions. | "On the pay step, use Button." "A Send money screen needs a payee picker, an amount field and a primary button." |
 
-The AI tool asks; Resolve answers from the DSMCK; the AI tool draws. Resolve never draws and never changes your Figma file.
+The AI tool asks; Resolve answers from the MSOCK; the AI tool draws. Resolve never draws and never changes your Figma file.
 
 ```
 Designer / requirements ──► AI tool (Claude Code or Cursor)
                                │  always-on rule: "ask Resolve first"
                                ▼
-                      Resolve (DSMCK, read-only)
+                      Resolve (MSOCK, read-only)
      known name?  ── yes ──► resolve      → that exact component + Figma id
                   └─ no ───► recommend    → best match, "weak match", or no match
      screen job?  ─────────► recipe       → slots filled with real components
@@ -307,6 +310,8 @@ The same ask gets the same top pick from both: an exact component name (letter c
 - **It knows your team's words (optional).** If your team says "beneficiary" and the library says "Payee picker", you can teach Resolve that those mean the same.
 - **It knows the code twin (optional).** Engineers can write a short file, called a **code map**, that says "this Figma Button is this Button in our code". When it is there, Resolve adds the code component to its answer, for example `PayeePicker from '@acme/payments'`. Resolve never guesses a code twin.
 - **It shows what is inside a component.** Ask "what is inside the Payee picker?" and Resolve lists the library parts it is built from (for example Avatar and Button), each with its code component when the code map has one. A part with no code link says so. It never guesses one.
+- **It writes the developer handoff (optional).** For a finished screen, Resolve writes one sheet: every component on it, its Figma id, its code (React or another framework), the parts inside it, the check result, decisions the team approved, and open questions. It refuses when the screen still uses a retired component.
+- **It checks one component name against that sheet.** A developer types a display name, a component selector, a class name, or an import path. Resolve answers from the saved handoff and the saved code map only. It does not need the learned library. You get one answer: OK (the selector, the module, and the import), retired (and what to use instead), not on this handoff, or on the handoff but not in the code map yet. It never guesses a code twin.
 - **It checks a context pack before you commit it.** The pack name is a slug, such as `checkout-summary`. The accessibility level is `wcag-a`, `wcag-aa`, or `wcag-aaa`. The file must not contain a Figma file key or a component id. Every recipe it names must already exist. When something is wrong, Resolve names the field and how to fix it.
 - **It knows screen recipes (optional).** A recipe is a checklist of the parts a kind of screen usually needs (header, list, main button, input). Resolve fills each slot with a real component.
 
@@ -349,22 +354,9 @@ Findings never stop Resolve: `check` exits 0 and, when the verdict is not a pass
 
 On the Acme fixture, all 14 findings on Misused are known defects (precision 1). Paid screen has 0 errors. The same file read as Figma metadata, with no binding fields, does not flag a hard-coded colour.
 
-## Check that Resolve understands your words
+## See what Resolve could not answer
 
-Designers do not ask for "Button Primary". They say "payee picker" or "6 digit OTP box". Resolve can test itself on phrases like that.
-
-You give it a list of phrases, and for each one the part you expect. Say Acme's library has a part called "Payee picker". Your list could say:
-
-- "payee picker" should find **Payee picker**.
-- "choose a payee" should also find **Payee picker**.
-- "6 digit OTP box" should find **nothing**, because Acme has no such part yet.
-- "old style button" should never offer the retired **Old Button**.
-
-Then run `npm run resolve -- score phrases`. The first lines are the headline, for example "Phrase scoreboard — 118 phrases (88 expected a part + 30 expected empty)" and "top-1 83/88 · top-3 85/88 · empty-correct 30/30 · invented 0 · retired 0". Below that is plain English, then a table by kind of phrase, so you can see which wording it understands least. A part that is made up, or a retired part that is offered, fails the run.
-
-To test your own library, put a `.json` file of your phrases in the `scoreboard/phrases` folder inside your store (`resolve where` prints the store). You do not need to change the Resolve repo. When that folder has phrases, only your phrases are scored. The 118 built-in phrases are written for the sample library, so they only run on it; on your library with no phrases of your own yet, Resolve says so instead of giving a score. The file format is under [score](#score).
-
-Resolve also keeps a list of what designers really asked for that it could not answer well. Each time `recommend` finds nothing, or only a weak match, it adds the ask to `scoreboard/gaps.jsonl` in your store. This file stays on your machine and is not committed. Run `npm run resolve -- gaps` to see the list, most asked first. Say Acme designers asked for "date range picker" four times and nothing was found:
+Resolve keeps a list of what designers really asked for that it could not answer well. Each time `recommend` finds nothing, or only a weak match, it adds the ask to `gaps.jsonl` in your store. This file stays on your machine and is not committed. Run `npm run resolve -- gaps` to see the list, most asked first. Say Acme designers asked for "date range picker" four times and nothing was found:
 
 ```
 Designers asked for 1 thing(s) Resolve could not answer well (4 ask(s) in all). Most asked first.
@@ -408,8 +400,8 @@ These are explained where they first appear. This list is a reminder, and you do
 - **Graph:** the map of your library that learning builds from the Figma file. It is a file in the store (`graph.json`). Every answer comes from it, so Resolve never needs to open Figma to answer.
 - **Stub:** an empty placeholder for a component that lives in another Figma file. It has a name but no variants and no details here. Resolve ignores a stub when a real component has the same name.
 - **Bind rule:** a human-written rule such as "on the pay step, use this Button".
-- **DSCI** (DS of Connected Intelligence): the part of Resolve that watches which components pass the check on real screens and *suggests* a rule or recipe. It never applies a suggestion; a person approves or rejects it. **DSCK** (DS of Connected Knowledge) is the learned facts about your library that those suggestions come from.
-- **DSMCK** (DS Master Connected Knowledge): Resolve as a whole: DSCK knowledge plus DSCI instructions that an AI uses to pick the right component and context for a screen. See [What a DSMCK is](#what-a-dsmck-is).
+- **SOCI** (System of Connected Intelligence): the part of Resolve that watches which components pass the check on real screens and *suggests* a rule or recipe. It never applies a suggestion; a person approves or rejects it. **SOCK** (System of Connected Knowledge) is the learned facts about your library that those suggestions come from.
+- **MSOCK:** Resolve as a whole: SOCK knowledge plus SOCI instructions that an AI uses to pick the right component and context for a screen. See [What an MSOCK is](#what-an-msock-is).
 - **Phrase finder:** `recommend`, used when the component name is not known. When the name is known, `resolve` answers directly.
 
 ## For engineers and testers
@@ -447,7 +439,7 @@ These tools are gone. A call throws one line that names the replacement. The def
 
 Context packs stay. `.resolve/context-packs.json` is where a team adds its own words and property hints. They are not deprecated.
 
-`ingredients`, `parts`, and `status` print the same Markdown card as the MCP tools, so `/parts` and `/resolve-status` read the same as the agent. `--json` is still one compact line for machines. `--pretty` indents that JSON. Findings exit 0 with a `next:` step; `--strict` gives the finding's exit code (see [Using Resolve in CI](../README.md#using-resolve-in-ci)).
+`ingredients`, `handoff` (the text printed to the terminal, not the files `--out` writes), `parts`, and `status` print the same Markdown card as the MCP tools, so `/handoff`, `/parts`, and `/resolve-status` read the same as the agent. `--json` is still one compact line for machines. `--pretty` indents that JSON. Exit codes are unchanged.
 
 Where each shared rule lives: [docs/ARCHITECTURE.md](ARCHITECTURE.md#where-a-rule-lives).
 
@@ -458,8 +450,8 @@ Resolve has one engine with two workflows. Only the rules for the active workflo
 | Mode | For | MCP tools | Resource |
 |---|---|---|---|
 | `figma` | Designing in Figma with real library components. | 8 by default, 18 with `RESOLVE_MCP_ADVANCED=1` | `resolve://figma` |
-| `code` | HTML, CSS and JS screens built from the repo's coded components. | `code_scan`, `code_pick`, `code_check`, `code_map`, `ready` | `resolve://code` |
-| `both` | A task that needs both (the `figma` and `code` tools together, 13 by default). | 13 by default | both resources |
+| `code` | HTML, CSS and JS screens built from the repo's coded components. | `code_scan`, `code_pick`, `code_check`, `code_map` | `resolve://code` |
+| `both` | A task that needs both (the `figma` and `code` tools together, 12 by default). | 12 by default | both resources |
 
 `resolve://workflow` is kept as an alias: in `figma` and `code` mode it is that mode's workflow, and in `both` mode it is the core text that points to the two resources.
 
@@ -476,10 +468,11 @@ Resolve has one engine with two workflows. Only the rules for the active workflo
 | `cssEntry` | `RESOLVE_CSS_ENTRY` | The CSS file that imports the design system, relative to `repoPath`. Without it every `.css` file under `repoPath` is read |
 | `theme` | `RESOLVE_THEME` | The token file (or name), relative to `repoPath` |
 | `libraryFileKey` | `RESOLVE_LIBRARY_FILE_KEY` | The Figma library file key (Figma workflow) |
+| `pairDeny` | `RESOLVE_PAIR_DENY` | Extra component names that never auto-pair on the name alone. `stepper` is always on this list. A real variant, description, or matching base parts still joins. A `deny: true` line in `mapping.json` still beats a confirm |
 
-**Code workflow.** Resolve reads the repo's CSS and builds a catalog: each component (a `building-blocks` or `recipes` folder, or one per CSS file in a flat repo), its variants, real markup, tokens, and the classes marked deprecated (a `deprecated` comment). It is saved to `code-catalog.json` in the store, reused until `repoPath` or `cssEntry` changes or a CSS file is newer, and `scan` keeps any Figma links. `code_pick` returns the classes, modifiers and markup for a need (words are matched by stem, so "deleting" meets "delete"; a small table of related words and intents, such as confirm or delete reaching a dialog or modal, widens the match; a name match counts more than a comment match; ties break by score, then block before recipe, then name); `code_check` reads an HTML file and reports unknown classes, deprecated classes, a modifier without its base class, literal colours and fonts that should be tokens, unknown tokens, and a stylesheet or theme the page does not load. It reads the stylesheets the page links or imports from disk (relative to the HTML file, then the repo) and counts the classes they define separately as project-local, not unknown; a file it cannot find is an info finding. Only `class="..."`, static strings and object keys in `:class`, and CSS selectors count as classes; Alpine expressions, scripts, decimals and file names do not. Resolve only reads; it never edits the repo or the screen. A vanilla HTML, CSS and JS folder is read the same way, from a local path or a git URL and `--ref` (see the Acme button in the guide). A component is a folder or file with `data-ds-id` on the root, or `component.json` `dsId`. Classes, tokens and other `data-*` attributes are evidence only. No ID stays a draft. A malformed ID is a warning with `next:`, and the command exits 0.
+**Code workflow.** Resolve reads the repo's CSS and builds a catalog: each component (a `building-blocks` or `recipes` folder, or one per CSS file in a flat repo), its variants, real markup, tokens, and the classes marked deprecated (a `deprecated` comment). It is saved to `code-catalog.json` in the store, reused until `repoPath` or `cssEntry` changes or a CSS file is newer, and `scan` keeps any Figma links. `code_pick` returns the classes, modifiers and markup for a need (words are matched by stem, so "deleting" meets "delete"; a small table of related words and intents, such as confirm or delete reaching a dialog or modal, widens the match; a name match counts more than a comment match; ties break by score, then block before recipe, then name); `code_check` reads an HTML file and reports unknown classes, deprecated classes, a modifier without its base class, literal colours and fonts that should be tokens, unknown tokens, and a stylesheet or theme the page does not load. It reads the stylesheets the page links or imports from disk (relative to the HTML file, then the repo) and counts the classes they define separately as project-local, not unknown; a file it cannot find is an info finding. Only `class="..."`, static strings and object keys in `:class`, and CSS selectors count as classes; Alpine expressions, scripts, decimals and file names do not. Resolve only reads; it never edits the repo or the screen.
 
-**Joining Figma and code (both mode).** Two steps make a link, and nothing else does. The entry records `matchedBy`. (1) The shared ID. When the Figma description (or name) and the code carry the same `ds@<semver>.<tier>.<name>` (for example `ds@1.4.0.core.button`), they are one component. The code side is a `data-ds-id` on the component's root element in the repo's HTML, or `dsId` in its `component.json`. The match is exact and compares no names. The pair is `mapped` with source `id`. Two IDs that differ only by version are not joined, and the report warns with a `next:` step. A `deny` line still wins. (2) A confirmed pair: a confirmed line in `.resolve/mapping.json` (a `proposed` line only awaits review), a confirmed row in `.resolve/component-map.json`, or a `component.json` manifest. The pair is `mapped`. A name never links on its own, not even an exact same name. Everything else is a suggestion for a person to review: `code-map --suggest` or `code_map` with `suggest: true` lists likely pairs with a score and a reason, and `code-map --draft` writes them as `proposed` rows. A same name (after case, spaces, hyphens, underscores, plurals and the configured namespaces) is `risky: same name only`, with the reason "same name, no evidence; confirm it or add the shared ID". Related words (modal, dialog, popup; badge, pill, chip; alert, toast, banner), a name or alias from a `mapping.json` line, and shared variant or modifier names give a `suggested` row. Nothing is joined until you confirm it or add the shared ID. A different name with no shared ID is a ranked draft (0-100) with each signal and its file:line. Visual match is up to 20 when a PNG of the Figma component is in `.resolve/figma-images/` (named by id or by name) and the coded component can be rendered. Resolve does not use a Figma token. With no PNG, or no optional browser, visual match stays 0 and is marked not yet measured, with a next: step. A score never links. `code-map --confirm "AcmeTag=pill" --write-id` writes `data-ds-id` and `dsId`, and prints a line to paste into the Figma description. Resolve does not edit Figma. `code_pick` and `pick` match the names and aliases on both sides, so "status pill" finds the coded `badge`. Rescan keeps the joins and never rewrites the mapping file; editing it takes effect on the next call.
+**Joining Figma and code (both mode).** Names can differ, so a Figma component and a coded component are joined in this order, and the entry records `matchedBy`: (1) `mapped`: the pair is a confirmed line in `.resolve/mapping.json` (a `proposed` line only awaits review); (2) `exact`: the names are equal after ignoring case, spaces, hyphens, underscores and plurals ("Status Pill" = `status-pills`) and one piece of evidence agrees: a specific shared variant or class modifier, a description phrase, or `base/` parts that match the code elements (`tabs` with `base/tab` and `base/tab-item` lines up with `tabs__tab` and `tabs__tab-item`; the block name is removed first, so `base/tab-item` also lines up with `tabs__item`). One non-generic part must match, and a specific part that is missing from the code contradicts the row. A generic state (`disabled`, `hover`, and the same kind of word) is not evidence. A conflicting description is risky and is not a join. Text after `Avoid:`, `Don't use`, `Do not use`, or `instead use` is negative and never counts as agreement. A hyphenated word is one token: `multi-step` does not match `stepper`. `stepper`, plus any name in `pairDeny`, never auto-pairs on the name alone. (3) `alias`: a name or alias on either side equals a name or alias on the other, and only one coded component fits. An alias that fits several coded components is ambiguous and is not joined. Related words (modal, dialog, popup; badge, pill, chip; alert, toast, banner) and shared variant or modifier names only produce *suggested* pairs: `code-map --suggest` or `code_map` with `suggest: true` lists them with a score, and nothing is joined until you confirm it. Suggestions also try the last segment of a Figma path as its name, so a folder prefix the namespace list does not know (`acme-lib/button`, `ingredients/forms/text-area`) still suggests the same-name coded component (`button`, `textarea`) at score 1. It is still only a suggestion, and a same name with no evidence stays `risky: same name only`. `code_pick` and `pick` match the names and aliases on both sides, so "status pill" finds the coded `badge`. Rescan keeps the joins and never rewrites the mapping file; editing it takes effect on the next call.
 
 `.resolve/mapping.json` (hand-written, or appended by `code-map --write`):
 
@@ -496,7 +489,7 @@ Each line can carry a `status`, in the same words `code-map --draft` uses: `prop
 
 `figma` is the Figma component name; `code` is one coded component name or a list (one Figma component to several coded ones); `aliases` are extra names for either side. Several Figma components may point at one coded component. An entry with only `code` and `aliases` adds aliases to that coded component. A name that matches nothing is reported as a problem, and an invalid file is reported and left untouched.
 
-**Reviewed component map.** Put `.resolve/component-map.json` in the design-system repo (the folder `repoPath` points at). Once that file exists, it is the only source of pairs. Resolve does not infer a link on a normal run. Each row names the Figma component (its key or its name), the coded component id, and a status of `confirmed` or `denied`, plus who confirmed it (`by`) and when (`at`, a date). `code-map --draft` writes `proposed` rows with a tier (`evidence`, `suggested`, or `risky`) and a reason. `evidence` means the shared ID or an already-confirmed `mapping.json` line with the same name; a same name alone is `risky`. It never marks a row confirmed. Running it again leaves confirmed and denied rows as they are. Confirm one pair with `code-map --confirm "Button=button"` (or `code-map --write "Button=button"` once the file exists). Deny one with `code-map --deny "Button=button"`. `--who` records the person. `code-map --confirm-evidence` confirms proposed rows whose tier is `evidence`. Suggested rows, and a `risky: same name only` row, stay proposed. A normal run lists Figma and coded components that are not in the map yet as `unlinked, please confirm`, and flags a confirmed row whose Figma side or code side is gone as `stale`. With no component map, joining stays as written above, and the report adds one line: run `code-map --draft`.
+**Reviewed component map.** Put `.resolve/component-map.json` in the design-system repo (the folder `repoPath` points at). Once that file exists, it is the only source of pairs. Resolve does not infer a link on a normal run. Each row names the Figma component (its key or its name), the coded component id, and a status of `confirmed` or `denied`, plus who confirmed it (`by`) and when (`at`, a date). `code-map --draft` runs the matcher and writes `proposed` rows with a tier (`evidence`, `suggested`, or `risky`) and a reason. It never marks a row confirmed. Running it again leaves confirmed and denied rows as they are. Confirm one pair with `code-map --confirm "Button=button"` (or `code-map --write "Button=button"` once the file exists). Deny one with `code-map --deny "Button=button"`. `--who` records the person. `code-map --confirm-evidence` confirms proposed rows whose tier is `evidence`. Suggested rows, and a `risky: same name only` row, stay proposed. A normal run lists Figma and coded components that are not in the map yet as `unlinked, please confirm`, and flags a confirmed row whose Figma side or code side is gone as `stale`. With no component map, joining stays as written above, and the report adds one line: run `code-map --draft`.
 
 A component folder may contain `component.json`:
 
@@ -504,7 +497,7 @@ A component folder may contain `component.json`:
 { "id": "button", "figma": { "key": "btn-key", "name": "Button" }, "version": "1", "recipes": ["checkout"] }
 ```
 
-`id` is the coded component name and matches the folder. `figma` needs a key or a name. `version`, `recipes` and `dsId` (the shared ID, `ds@1.4.0.core.button`) are optional. A `dsId` that matches a Figma component's ID links the two first, before any name. Resolve treats that file as a confirmed pair from the source `manifest` and merges it with the component map. A deny in the map wins. If the two name different coded components for the same Figma component, the run reports a conflict and does not pick one.
+`id` is the coded component name and matches the folder. `figma` needs a key or a name. `version` and `recipes` are optional. Resolve treats that file as a confirmed pair from the source `manifest` and merges it with the component map. A deny in the map wins. If the two name different coded components for the same Figma component, the run reports a conflict and does not pick one.
 
 **Aliases in Figma-side picking (off by default).** Set `RESOLVE_MAPPING_ALIASES=1` and `recommend` reads the `aliases` of each line that has a `figma` name, as a synonym group (`Status Pill`, `pill`, `status chip`), so "status chip" finds Status Pill. Aliases on a line with only `code` are not used. With the switch off, `recommend` is unchanged. This changes ranking, so it needs a fresh blind run before anyone turns it on.
 
@@ -514,11 +507,9 @@ The plain steps for Claude Code, Cursor and Codex are under [Install in detail](
 
 **AI install guide.** [`INSTALL-FOR-AI.md`](../INSTALL-FOR-AI.md) is the ordered checklist an AI agent follows (Claude Code, Cursor, Codex). It says: run `resolve-setup`, add the Resolve and Figma servers at project scope, verify with `claude mcp get <name>` or `resolve-setup`, ask before touching home-folder settings, never print tokens, report what changed. Its Codex part is not verified.
 
-**Project files (`resolve-setup`).** It writes the core rule `.cursor/rules/resolve.mdc` and the pack rules `resolve-figma.mdc` and `resolve-code.mdc` (the packs load on demand, so installing both costs nothing until a task needs one), the core skill `.claude/skills/resolve/SKILL.md` and the pack skills `resolve-figma` and `resolve-code`, a marked block in `CLAUDE.md`, the slash commands (`.claude/commands/<name>.md` and `.cursor/commands/<name>.md`, including `/code-map`, `/learn-code`, `/pick-code` and `/check-html`), and adds the `resolve` server to `.cursor/mcp.json` and `.mcp.json`. From a git checkout that server is this checkout's built `dist-server/mcp.mjs`, started with the Node binary that ran setup, and no `cwd` (the project folder stays the working directory). From a packed or `npx` install it is `npx -y -p github:TANISHQBAFNA/resolve#v0.2.0 resolve-mcp`. Run it again any time; it only changes its own block and its own server entry. In the two JSON files it keeps every other key and server, keeps your indentation, and leaves the file alone (with a message) if it is not valid JSON or does not have the usual `mcpServers` object. A different existing `resolve` entry is left alone. A checkout replaces the published `#v0.2.0` pin, because that pin is the entry setup used to write. `--dry-run` shows what it would do. `--global` writes to `~/.claude` instead (Claude only), writes no MCP file, and does nothing until you add `--yes`. `--force` replaces a file that has no Resolve markers, and replaces only the `resolve` entry in an MCP file. It never writes `~/.claude.json`, `~/.cursor` or `~/.codex`.
+**Project files (`resolve-setup`).** It writes the core rule `.cursor/rules/resolve.mdc` and the pack rules `resolve-figma.mdc` and `resolve-code.mdc` (the packs load on demand, so installing both costs nothing until a task needs one), the core skill `.claude/skills/resolve/SKILL.md` and the pack skills `resolve-figma` and `resolve-code`, a marked block in `CLAUDE.md`, the slash commands (`.claude/commands/<name>.md` and `.cursor/commands/<name>.md`, including `/code-map`, `/learn-code`, `/pick-code` and `/check-html`), and adds the `resolve` server (`npx -y -p github:TANISHQBAFNA/resolve resolve-mcp`) to `.cursor/mcp.json` and `.mcp.json`. Run it again any time; it only changes its own block and its own server entry. In the two JSON files it keeps every other key and server, keeps your indentation, and leaves the file alone (with a message) if it is not valid JSON or does not have the usual `mcpServers` object. A different existing `resolve` entry (for example one that points at a local build) is also left alone. `--dry-run` shows what it would do. `--global` writes to `~/.claude` instead (Claude only), writes no MCP file, and does nothing until you add `--yes`. `--force` replaces a file that has no Resolve markers, and replaces only the `resolve` entry in an MCP file. It never writes `~/.claude.json`, `~/.cursor` or `~/.codex`.
 
-From a checkout, build once with `npm run build:server`, then in the project folder run `node /absolute/path/to/resolve/bin/resolve-setup.mjs`. That is this revision, including `/configure`. The shell commands setup writes use that same absolute `bin/resolve-cli.mjs`. The `npx` spec `github:TANISHQBAFNA/resolve#v0.2.0` is only the last published tag, used when the copy that runs setup is a package rather than this checkout. It does not include `/configure`. `main` is not a release.
-
-**Slash commands, update and uninstall.** Every file Resolve writes (the rule, the skill, each command) carries `<!-- resolve-setup:begin -->` and `<!-- resolve-setup:end -->` around Resolve's text. That marker is how Resolve knows a file is its own. Running setup again rewrites only the text between the markers (anything you add outside them stays), and leaves a file byte-identical when nothing changed. A command file that has no markers, for example your own `.claude/commands/find.md`, is kept as it is: setup prints `skip ... (kept your own file ...)` and carries on; `--force` replaces it. `CLAUDE.md` is handled the same way, using the same markers around one short block. `--uninstall` removes only Resolve's marked blocks, then a file that has nothing else in it, and the `resolve` entry of `.mcp.json` / `.cursor/mcp.json` when it is exactly the one setup wrote (other servers stay). Files without markers are never touched. `--uninstall --dry-run` lists what it would do; with `--global` it needs `--yes`. Claude Code commands go in the project (`.claude/commands`), next to the project's `.mcp.json` and skill, so they are shared with the team and removed with the project; `--global` puts them in `~/.claude/commands` instead. A command is not a skill: a command runs only when you type it, a skill can be picked by the AI tool on its own. Over MCP the same commands are prompts (`prompts/list`, `prompts/get`, argument `input`); prompts are not tools, so the tool count does not change. A command that runs the Figma command line (`/parts`, `/resolve-status`) runs the same runtime setup wrote, in the project folder, so it reads the same store as Resolve's MCP server. It reads `~/.claude.json` read-only, only to see whether a Figma server is listed (for `Figma connected?`); it never prints that file.
+**Slash commands, update and uninstall.** Every file Resolve writes (the rule, the skill, each command) carries `<!-- resolve-setup:begin -->` and `<!-- resolve-setup:end -->` around Resolve's text. That marker is how Resolve knows a file is its own. Running setup again rewrites only the text between the markers (anything you add outside them stays), and leaves a file byte-identical when nothing changed. A command file that has no markers, for example your own `.claude/commands/find.md`, is kept as it is: setup prints `skip ... (kept your own file ...)` and carries on; `--force` replaces it. `CLAUDE.md` is handled the same way, using the same markers around one short block. `--uninstall` removes only Resolve's marked blocks, then a file that has nothing else in it, and the `resolve` entry of `.mcp.json` / `.cursor/mcp.json` when it is exactly the one setup wrote (other servers stay). Files without markers are never touched. `--uninstall --dry-run` lists what it would do; with `--global` it needs `--yes`. Claude Code commands go in the project (`.claude/commands`), next to the project's `.mcp.json` and skill, so they are shared with the team and removed with the project; `--global` puts them in `~/.claude/commands` instead. A command is not a skill: a command runs only when you type it, a skill can be picked by the AI tool on its own. Over MCP the same commands are prompts (`prompts/list`, `prompts/get`, argument `input`); prompts are not tools, so the tool count does not change. A command that runs the Figma command line (`/parts`, `/handoff`, `/resolve-status`) calls `npx -y -p github:TANISHQBAFNA/resolve resolve-figma ...` in your project folder, so it reads the same store as Resolve's MCP server. It reads `~/.claude.json` read-only, only to see whether a Figma server is listed (for `Figma connected?`); it never prints that file.
 
 **Claude Desktop.** Add Figma under **Settings → Connectors**. Then open **Settings → Developer → Edit Config** and add Resolve:
 
@@ -562,7 +553,7 @@ Then put the code map shown in [`code-map.json`](#resolvecode-mapjson--figma-to-
 | `ingest <file.json \| file.xml \| figma-url \| file-key>` | Reads a Figma file and adds it to the workspace. |
 | `learn --file-key <key>` | Same as the MCP `learn_library` tool: load a file from Figma `get_metadata` XML. |
 | `recipe [list \| "<name>"]` | Screen packs: the list of components a screen of that kind usually needs. |
-| `brief "<screen request>"` | Asks at most 3 multiple-choice questions before a screen is picked, and only when the request fits and the answer would change the component. States can take more than one answer. Nothing that fits says "No match." `--answer shape=table` (topics: shape, states, platform, part; part is asked when 2 or more parts compete). |
+| `brief "<screen request>"` | Asks at most 3 multiple-choice questions before a screen is picked, and only when the request fits and the answer would change the component. States can take more than one answer. Nothing that fits says "No match." `--answer shape=table` (topics: shape, states, platform). |
 | `recommend "<intent>"` | Ranked library components for a plain-words ask. `--answer <topic>=<option>` uses a briefing answer. |
 | `spec <spec.md \| ->` | Maps a Figma spec to library components. See [Figma specs](#figma-specs). |
 | `pick <request.json>` | Checks one AI pick. Off unless `RESOLVE_AI_PICKS=1`. When off, it says to use `recommend`. |
@@ -570,23 +561,22 @@ Then put the code map shown in [`code-map.json`](#resolvecode-mapjson--figma-to-
 | `resolve "<name>"` | "I know the name, give me the id." |
 | `verify "<frame>"` | Pass/fail check of a drawn frame or a list of components. |
 | `ingredients "<name>"` | What is inside a component: its parts, each with its code component or "no code link yet". |
-| `code-map [--json \| --retired \| --pairs \| --unmatched \| --suggest]` | One command for the Figma-to-code map. The report lists imports and selectors. `--retired` lists retired parts with their code and replacement. `--pairs` and `--unmatched` show how Figma components and coded components join (shared ID, then confirmed pairs) and what is unmatched on each side. `--suggest` adds likely pairs; a likely pair is not a link. `--write "Figma name=code[,code]"` appends confirmed pairs to `.resolve/mapping.json` until a component map exists, then it confirms that one pair in the component map. `--draft` writes proposed rows (evidence, suggested, or risky) into `.resolve/component-map.json` and never marks them confirmed. `--confirm "Figma=code"` and `--deny "Figma=code"` review one row. `--confirm-evidence` confirms proposed rows whose tier is `evidence` and leaves suggested and `risky: same name only` rows proposed. With the component map present, the run links only confirmed rows and `component.json` manifests, and reports `unlinked, please confirm` and `stale`. Without it, joining is unchanged and the report says to run `--draft`. `--init` writes a spreadsheet (CSV) to fill in; `--import <file.csv>` turns it into the import map (`--force` keeps entries the CSV has no row for, `--replace` drops them). A broken `code-map.json` is not overwritten. `scan`, `suggest`, and `review` read a component package, propose pairs, and confirm them. |
+| `handoff "<frame>"` | One sheet a developer can build a screen from: recipe slots, every placed component with its Figma id and code, the parts inside, verify, decisions and open questions. A retired component, a stale code link, layer-name guesses or missing components are warnings with a `next:` step; `--strict` refuses instead. |
+| `code-map [--json \| --retired \| --pairs \| --unmatched \| --suggest]` | One command for the Figma-to-code map. The report lists imports and selectors. `--retired` lists retired parts with their code and replacement. `--pairs` and `--unmatched` show how Figma components and coded components join (mapped, exact, alias) and what is unmatched on each side. `--suggest` adds likely pairs; a likely pair is not a link. `--write "Figma name=code[,code]"` appends confirmed pairs to `.resolve/mapping.json` until a component map exists, then it confirms that one pair in the component map. `--draft` writes proposed rows (evidence, suggested, or risky) into `.resolve/component-map.json` and never marks them confirmed. `--confirm "Figma=code"` and `--deny "Figma=code"` review one row. `--confirm-evidence` confirms proposed rows whose tier is `evidence` and leaves suggested and `risky: same name only` rows proposed. With the component map present, the run links only confirmed rows and `component.json` manifests, and reports `unlinked, please confirm` and `stale`. Without it, joining is unchanged and the report says to run `--draft`. `--init` writes a spreadsheet (CSV) to fill in; `--import <file.csv>` turns it into the import map (`--force` keeps entries the CSV has no row for, `--replace` drops them). A broken `code-map.json` is not overwritten. `--check "<name>" [--handoff <handoff.json>]` answers from the committed handoff and code map only (no learned cache). `--handoff` defaults to `./handoff.json`. `scan`, `suggest`, and `review` read a component package, propose pairs, and confirm them. |
 | `pack validate [path]` | Checks a context pack: slug id, known accessibility level, recipe ids that exist, and no Figma file key or node id. |
 | `rules` | Lists the bind rules people wrote. |
-| `dsci` | Lists pending DSCI proposals (suggested rules and recipes). |
-| `sync` | Syncs this project's local copy (`.resolve/local/`) of components, DSCK and DSCI now. Every other command also does it when the store changed. |
+| `soci` | Lists pending SOCI proposals (suggested rules and recipes). |
+| `sync` | Syncs this project's local copy (`.resolve/local/`) of components, SOCK and SOCI now. Every other command also does it when the store changed. |
 | `approve <id> --who <name>` / `reject <id> --who <name>` | A person says yes or no to a proposal. |
 | `cousins "<frame>"` | Finds look-alike copies of library parts in product files. Needs a frame name, or `--components a,b`. |
 | `workspace` | Linked files and store location. |
 | `mode` | The active mode (`figma`, `code`, `both`), where it came from, and which packs are on. See [Modes](#modes-figma-code-or-both). |
 | `code scan [--repo <folder>] [--css <entry.css>] [--theme <file\|name>] [--figma <masters.json>] [--list] [--json]` | Reads the repo's CSS and saves the code catalog. Code and both modes only. |
 | `code pick "<need>" [--limit <n>] [--json]` | The coded components, classes, modifiers and markup for a screen need. |
-| `code check <file.html> [--json] [--strict]` | Checks an HTML file against the catalog. Errors are listed; exit is 0 (1 with `--strict`). |
-| `ready [project] [--json] [--strict] [--out <file>]` | Checks a vanilla HTML/CSS/JS prototype before it goes to developers and writes `5-readiness/report.md`. Each item is a pass or a warning. Exit is 0. `--strict` is opt-in. See [Prototype readiness](readiness.md). |
+| `code check <file.html> [--json]` | Checks an HTML file against the catalog. Errors are listed; exit is 0 (1 with `--strict`). |
 | `npm run size` | Line count per area (code engine, rest of server, Figma core) with each share; fails over the limits in `resolveSizeBudget` in `package.json`. |
 | `orient`, `query`, `path`, `explain`, `check` | Optional exploration of the stored graph. |
 | `list`, `reindex`, `rm --yes`, `where` | Look after the store. |
-| `score` | Accuracy check against a golden set. |
 
 #### ingest
 
@@ -702,7 +692,7 @@ npm run resolve -- verify "Send money"
 npm run resolve -- verify "Send money" --components Button,Gold
 ```
 
-Checks a frame, or a list of component names/ids, after drawing. JSON `pass` is true only when the verdict exit code is 0. A proper-use failure (exit 7) starts `FAIL: proper use … · components pass`, and JSON `result` is `proper_use_failed`. JSON `pass` is false. A component pass still needs at least one placed piece checked by its own component id or key and nothing failed. It reports `invents` (not in the library), `deprecated` (retired parts), `unresolved` (with a "did you mean"), bind-rule misses, lorem-ipsum filler, and leftover template text. Matching by layer name alone is labelled `name-only` and is not a pass. With `--components Button,Gold`, "Gold" is reported as an invent because there is no such component. Findings exit 0 with a `next:` step. With `--strict`, a failed component check exits 1, and a component check that passed with a proper-use error still on the frame exits 7. A frame that is not in the learned files checks nothing: it prints `warning: nothing was checked` with a `next:` step (JSON `checked: false`) and exits 0 (1 with `--strict`). See [Check that a screen uses the library properly](#check-that-a-screen-uses-the-library-properly).
+Checks a frame, or a list of component names/ids, after drawing. JSON `pass` is true only when the verdict exit code is 0. A proper-use failure (exit 7) starts `FAIL: proper use … · components pass`, and JSON `result` is `proper_use_failed`. JSON `pass` is false. A component pass still needs at least one placed piece checked by its own component id or key and nothing failed. It reports `invents` (not in the library), `deprecated` (retired parts), `unresolved` (with a "did you mean"), bind-rule misses, lorem-ipsum filler, and leftover template text. Matching by layer name alone is labelled `name-only` and is not a pass. With `--components Button,Gold`, "Gold" is reported as an invent because there is no such component. A failed component check exits 1. A component check that passed, with a proper-use error still on the frame, exits 7. See [Check that a screen uses the library properly](#check-that-a-screen-uses-the-library-properly).
 
 Card size: a check that finds a problem aims for 600 characters (the largest in the repo's test set is 559). A check that passes many components, or a frame with many warnings, can be longer (about 760 characters for five components). That is how it behaved before the code map and it has not changed.
 
@@ -769,7 +759,7 @@ npm run resolve -- code-map --import code-map.csv        # writes code-map.json
 npm run resolve -- code-map --import code-map.csv --force   # updates an existing code-map.json
 ```
 
-`--init` writes one row per library component (`fileKey`, `id`, `name`, then the columns to fill: `component`, `importPath`, `framework`, `selector`, `module`, `standalone`, `inputs`, `outputs`, `status`, `replacedBy`). Rows the map already knows come filled in. `--import` skips rows with no `component` and no `importPath`, checks every other row with the same rules as the map itself, and writes nothing if any row is wrong. It lists them by spreadsheet row, counting blank rows, for example `row 5: importPath must be a package path like @acme/ui`. The `name` column is kept with the id. Columns Resolve does not use (`notes`, `owner`, ...) are ignored, and the output names them. List several `inputs` or `outputs` with spaces or commas; the alias form `label: ariaLabel` is kept as one input. A filled-in example is [`docs/examples/acme-code-map-selectors.csv`](examples/acme-code-map-selectors.csv). `--init` does not replace an existing CSV unless you add `--force`.
+`--init` writes one row per library component (`fileKey`, `id`, `name`, then the columns to fill: `component`, `importPath`, `framework`, `selector`, `module`, `standalone`, `inputs`, `outputs`, `status`, `replacedBy`). Rows the map already knows come filled in. `--import` skips rows with no `component` and no `importPath`, checks every other row with the same rules as the map itself, and writes nothing if any row is wrong. It lists them by spreadsheet row, counting blank rows, for example `row 5: importPath must be a package path like @acme/ui`. The `name` column is kept with the id, so `code-map --check` knows the design name. Columns Resolve does not use (`notes`, `owner`, ...) are ignored, and the output names them. List several `inputs` or `outputs` with spaces or commas; the alias form `label: ariaLabel` is kept as one input. A filled-in example is [`docs/examples/acme-code-map-selectors.csv`](examples/acme-code-map-selectors.csv). `--init` does not replace an existing CSV unless you add `--force`.
 
 **Updating an existing map.** `--import` does not touch an existing `code-map.json` unless you say how:
 
@@ -782,7 +772,7 @@ npm run resolve -- code-map --import code-map.csv --force   # updates an existin
 
 #### Pairs and unmatched
 
-`code-map --pairs` prints the import map, then each join between a Figma component and a coded component (`mapped`, with `[id]` when the shared ID made it). `--unmatched` lists Figma components with no coded match and coded components with no Figma match. `--suggest` adds likely pairs and prints all three sections. A likely pair is not a link. A same name with no evidence is printed and returned as `risky: same name only`. Confirm one pair with `code-map --write "Figma name=code"`. With no component map, that appends the pair to `.resolve/mapping.json`, and a batch of `--write` pairs confirms evidence rows only. `bulkConfirm` lists those rows and never includes a suggested row. When `.resolve/component-map.json` is present, that file is the only source of pairs: the report lists `unlinked, please confirm` and `stale`, and does not guess. `--json` is one object with `imports`, `pairs`, `unmatchedFigma`, `unmatchedCode`, and, when you asked for them, `suggestions` and `bulkConfirm`.
+`code-map --pairs` prints the import map, then each join between a Figma component and a coded component (`mapped`, `exact`, or `alias`). `--unmatched` lists Figma components with no coded match and coded components with no Figma match. `--suggest` adds likely pairs and prints all three sections. A likely pair is not a link. A same name with no evidence is printed and returned as `risky: same name only`. Confirm one pair with `code-map --write "Figma name=code"`. With no component map, that appends the pair to `.resolve/mapping.json`, and a batch of `--write` pairs confirms evidence rows only. `bulkConfirm` lists those rows and never includes a suggested row. When `.resolve/component-map.json` is present, that file is the only source of pairs: the report lists `unlinked, please confirm` and `stale`, and does not guess. `--json` is one object with `imports`, `pairs`, `unmatchedFigma`, `unmatchedCode`, and, when you asked for them, `suggestions` and `bulkConfirm`.
 
 The shell spelling `code map` still runs. It prints one notice (`Deprecated: code map. This will be removed after a quarter. Use code-map.`) and then the same report as `code-map` with the same flags. `code map` alone matches `code-map --pairs --unmatched`.
 
@@ -791,9 +781,9 @@ The shell spelling `code map` still runs. It prints one notice (`Deprecated: cod
 These three commands extend the map. They do not replace `--init` or `--import`.
 
 ```bash
-npm run resolve -- code-map scan <folder>
-npm run resolve -- code-map suggest <folder>
-npm run resolve -- code-map suggest <folder> --write
+npm run resolve -- code-map scan fixtures/acme-ui-angular
+npm run resolve -- code-map suggest fixtures/acme-ui-angular
+npm run resolve -- code-map suggest fixtures/acme-ui-angular --write
 npm run resolve -- code-map review
 npm run resolve -- code-map review --import code-map-review.csv
 ```
@@ -804,13 +794,37 @@ npm run resolve -- code-map review --import code-map-review.csv
 
 `review` writes a CSV of the rows already in the map. Set `status` to `mapped` on the rows you confirm, then `--import` that CSV. A blank status stays `suggested`. Only `mapped` (and the older word `current`) is a code twin. Entries the CSV has no row for are kept and listed. `--replace` drops them and lists them.
 
-**Statuses.** `mapped`, `suggested`, `partial`, `unmapped`, `retired`. `current` still means `mapped`. `/parts` shows a code line only for `mapped` or `current`. A `suggested` or `partial` row is not used. An unmapped part means stop and ask.
+**Statuses.** `mapped`, `suggested`, `partial`, `unmapped`, `retired`. `current` still means `mapped`. `/parts` and `/handoff` show a code line only for `mapped` or `current`. A `suggested` or `partial` row is not used. An unmapped part means stop and ask.
 
 **Versions.** Each entry can store `figmaVersion` (the learned library's Figma version) and `packageVersion` (the component package version). The map file can store the same two at the top. When the learned library version changes, or the package version on the file changes, `code-map` lists those entries under `Needs re-review`. They stay mapped until someone reviews them.
 
-**Suggestions are not accuracy.** On a real design system some `suggested` pairs are wrong, so a person confirms each pair: do not accept suggestions in bulk. The made-up Acme folders used while the pairing code was written are not in this checkout.
+**Fixture.** `fixtures/acme-ui-angular` is a small made-up package (precision 1, recall 1, 9/9). `fixtures/pr63-edge` is the larger one: 49 hand-labelled pairs, a second package, and noise classes. On that key, `suggested` pairs score precision 1 and recall 43/49. `partial` pairs score precision 5/6 and recall 5/49. Pagination is not matched to Paginator. Avatar is `partial` for both the Acme class and the unprefixed class, and neither is `suggested`. Accepting every `suggested` row makes 0 wrong mapped links. A retired part is not suggested and never shows its old code. The suite checks that bar.
 
 `--retired` prints every retired part and its replacement, one per line (`Retired: 1`, then `Old Button [ACMEUI 30:50] -> use Button`). The retired part's own code is not shown. `--json` prints the same data with the same keys whether or not there is a map (`configured` is `true` or `false`; the lists are `unmapped`, `ambiguous`, `conflicts`, `retired`, `stale`, `replacements`, `ignored`). Two keys appear only when the map has selector entries: `angular` (the selector counts) and `angularIgnored` (entries whose selector fields were dropped). A part with a bad `replacedBy` is listed under `Bad replacedBy` / `replacements`. Details are in [`code-map.json`](#resolvecode-mapjson--figma-to-code-twins) below. With no map, it prints `No code map. Add .resolve/code-map.json next to synonyms.json.`
+
+**Check one name without the learned library.** `code-map --check` reads two committed team files only: the handoff sheet (`resolve handoff --out`) and `code-map.json`. It does not read `graph.json` or any other cache, and it never guesses a code twin. It matches the handoff part's file key and node id to the code-map entry with that same key. A shared package path is not a match. An import line matches only when the name in the braces is that entry's component or module. A display name on the sheet (letter case ignored) uses that part's file key and node id. A display name in the code map (`name`, for example `Old Button`) matches too, so a retired part is refused by the name designers use. Pass a display name, a component selector, a class name, a module name, or an import line. An HTML tag such as `<button acme-raised-button>` matches a selector only, never a display name, so it is `not-found` unless a code-map selector is that tag. A recipe slot counts as on the screen only when its part is placed. A part with no code twin is `unmapped` when it is from the same library and `other-library` only when it is from another one.
+
+```bash
+npm run resolve -- code-map --check "AcmeOldButtonComponent" --handoff artifacts/acme-142/handoff --json
+```
+
+`--handoff` is optional. It is the `handoff.json` file or the folder that contains it. If you leave it out, Resolve looks for `handoff.json` in the current folder. One answer, and the plain sentence a designer can act on:
+
+| Answer | Exit | Sentence |
+| --- | --- | --- |
+| `ok` | 0 | `Button. Use \`<acme-button>\` (AcmeButtonModule).` A standalone component says `(standalone)`. A React entry says `Button. Use Button from '@acme/ui' (React).` |
+| `retired` | 2 | `Don't use. Use Button.` When the replacement is itself retired, or the chain loops, the sentence is `Don't use. There is no current replacement.` |
+| `not-in-handoff` | 3 | `Real component, but not on this screen. Ask the designer.` |
+| `unmapped` | 4 | `On the screen, no code yet. Build it or ask.` |
+| `not-found` | 5 | `Not in the design system or on this screen. Don't invent it.` |
+| `other-library` | 6 | `On the screen, from another library, no code twin.` |
+| `error` | 1 | The name was empty, the handoff is a draft, or the handoff or code map is missing or not valid JSON. A draft says `This handoff is a draft, not for a build. Run resolve handoff again without --draft.` |
+
+`--check` treats a part as retired only when the code-map entry says `status: "retired"`, or the handoff sheet itself marks that part retired. It does not use the learned library's retired flag. `code-map --retired` does. Leave `status` off and the check treats the part as current, unless the sheet says retired.
+
+On the shipped map [`docs/examples/acme-code-map-selectors.json`](examples/acme-code-map-selectors.json) (file key and id only, no display names): `AcmeOldButtonComponent`, the selector `acme-old-button`, and that component's import line are retired, and the sentence is `Don't use. Use Button.` `OtherButton` is not on that map, so the check answers not-found. A part on the handoff whose `code` is `"unknown"` or missing is `other-library`.
+
+`--json` prints one object. The fields are always `ok`, `status`, `query`, `message`, `exitCode`, `codeMapPath`, and `handoffPath`. When a code-map entry matched, it also has `component`, `import`, `matchedBy` (`name`, `selector`, `class`, or `import`), and `selector` and `module` when the entry has them (`standalone: true` instead of `module` when the component is standalone). `use` is present only for `retired`, and it is the replacement name (`Button`). `unmapped`, `other-library`, and `not-found` do not include `selector`, `module`, or `import`. With `--json`, an empty name or a missing `--handoff` value is still JSON. A missing or broken file is `status: "error"` with a plain `message`, never a stack trace. A skipped code-map row names the entry and why it was skipped.
 
 #### pack validate
 
@@ -850,38 +864,79 @@ It lists the library parts placed directly inside a component (a part inside a p
 
 `--json` prints the card as data (`parts`, each with `status`: `current`, `retired`, `unconfirmed`, `other-library` or `not-found`, `code` or `null`, and `use` / `useCode` for a retired part; `angular` for a selector entry; `useAngular` for a retired part's replacement; `insideFrom` marks insides read from the main component). `--all` counts the whole library: how many components are built from other parts, and how many of those parts link to code. The MCP version is `get_ingredients`. It is off by default, so the default agent tool list stays at eight; set `RESOLVE_MCP_ADVANCED=1` to turn it on. Over MCP a card larger than 12,000 characters is cut so it does not flood the agent: it is shown one level less deep at a time, then with fewer parts per level, and `cut.reason` says what was left out (ask a part by name for its own card). The command line always prints the whole card.
 
+#### handoff
+
+```bash
+npm run resolve -- handoff "Send money"
+npm run resolve -- handoff "Send money" "Confirm payment" --out artifacts/acme-142/handoff
+npm run resolve -- handoff "Home" --draft
+```
+
+One sheet a developer can build a designed screen from. For each screen it lists:
+
+- **The screen**: file key, frame id and a Figma link.
+- **The recipe and its slots**: each slot's component and one of three states. `placed`: a copy of that component is placed on the screen, or is a direct child of a screen that is one placed copy. `inside <Component>`: it is only a part of a placed component, for example `inside section-header`. `missing`: neither. One placed copy fills at most one slot (two slots that want a Button need two Buttons; a second slot with no copy left says `missing (its placed copy fills primary-cta)`). A line below the table counts them: `3/3 slots covered (0 placed, 3 inside another component)`; `placed` and `inside` both count as covered. Only `missing` raises an open question; an `inside` slot asks you to check the part is meant to fill that slot. In the JSON each slot has `state`, `insideOf` and `sharedWith`, and `onScreen` is true only for `placed`; the recipe has `coverage`. The recipe is used when its id, title or alias is exactly the screen's name, or when you pick it with `--recipe <id>`. A looser name match is only named ("the closest by name is ..."), not checked.
+- **Every component placed on the screen**, once per variant, with how many copies and their ids (the first 10, then `+N more`). Each one shows:
+  - its code from the code map: the React import, or the component selector, module or standalone, inputs and outputs. A component with no map entry says `unmapped`; code is never guessed.
+  - the Figma variant properties. When the code entry has an input of the same name, it suggests the value (`Variant=Secondary` becomes `variant="secondary"`) and a one-line template. If the selector pins that attribute to another value (`acme-button[variant="primary"]` on a Secondary copy), no value is written for it and an open question says "the selector only matches variant="primary"; this copy is Secondary". For example for example `<acme-button variant="secondary" size="medium" [disabled]="…" (pressed)="…"></acme-button>`. An input paired with an `...Change` output is shown as `[(selected)]`. Both are labelled "suggested".
+  - the other variants in Figma (states to build), leaving out the placed one. In the JSON this list is the field `states`: it holds the OTHER values, not the placed one (the name is kept so nothing breaks).
+  - the parts inside it, up to 3 levels (`--depth`), each with its code.
+- **Ingredients**: every part once, with its code, its status (`mapped`, `unmapped`, `retired`, `name-guess`, `other-library`, `not-found`) and which components use it.
+- **Verify**: the same check as `verify`.
+- **Decisions**: approved SOCI decisions about this screen, its recipe or the components placed on it, with who, when (with its time zone, for example `2026-02-03 10:00 UTC`) and why (from the approval audit line). It says "None approved for this screen yet" until the first approval.
+- **Open questions**: unmapped components and parts, components and parts from libraries you have not learned, required recipe slots that are not on the screen, and anything verify flagged.
+
+A component from a library file you have not learned is `status: "other-library"`: it has no Figma id of this file and its code is unknown, so the sheet says to learn that library rather than to map it. It does not block the handoff. In the JSON its `code` is `"unknown"` (as is a `not-found` one in a draft), not `"unmapped"`, and `summary.unmapped` does not count it.
+
+Four findings keep a handoff honest. None of them stops Resolve: the sheet is still written, exit is 0, and each finding is listed under **Warnings** (JSON `warnings`) with a `next:` step for the AI (swap the retired part, re-review the link, learn with design context, learn the missing library). `--strict` (for CI) refuses the handoff instead, writes nothing and exits 1:
+
+- **A retired component anywhere on the screen**, with the replacement and its code. This includes a retired part inside the main component of a copy whose own insides were not learned (`Retired component Old Button is inside Payee picker [ACMEUI 30:30] (read from its main component ...)`). `--draft` does not skip this.
+- **A code link that needs re-review** (kind `review`) after the library or package version changed.
+- **A component known only from its layer name** (kind `identity`): `MCP metadata insufficient for component X. Use Figma REST or design_context.`
+- **A copy whose component is in no learned file** (kind `not-found`): `The component of Legacy badge (copy ACMEUI 20:36) is not in the learned library ...`, with the fix: learn the library file that holds it, or replace the copy. This includes a part like that inside a library component's definition (read from its main component), the same as a retired part there.
+
+For the last two, `--draft` (MCP `allowWeak: true`) makes a draft with no warning. A draft says `draft: true`, marks those components `identity: "name-guess"` or `identity: "not-found"`, and opens with "Draft, not for build".
+
+With `--strict`, a refused handoff writes nothing and exits 1. On the Acme sample, `handoff "Send money"` warns about the retired Old Button (`--strict` refuses it). With that copy swapped for Button, it exports cleanly; the golden output is in [`tests/fixtures/handoff/send-money.md`](../tests/fixtures/handoff/send-money.md).
+
+Without `--out` it prints the sheet (`--json` prints the data). `--out <dir>` writes `handoff.md` (an index), one `screen-<name>.md` per screen, `ingredients.md` (every part across the screens) and `handoff.json`. If the folder already holds any of these files it refuses unless you add `--force`; with `--force`, older `screen-*.md` files from an earlier handoff there are removed (and listed). Other files in the folder are left alone. A path that is a file, or a folder you cannot write to, gives a one-line error. `--out` also writes `decision.json` and `decision.md` next to the handoff: what was asked, which parts were picked and why, what was rejected, and the recipe (see [Decision records](#decision-records)). `--no-record` skips them and removes an older pair from that folder. A screen found by a loose name match (not its exact name or id) says so at the top. Names from Figma are escaped in the markdown, so a name cannot add links or HTML.
+
+A screen that is one placed copy (for example a page shell shared as the screen) is its own single component, with everything on it listed as its parts. The MCP version is `get_handoff`; like `get_ingredients` it is off by default (`RESOLVE_MCP_ADVANCED=1`). Over MCP a handoff larger than 40,000 characters lists its parts one level less deep at a time until it fits; the open questions and the summary still come from the full sheet, and `cut` says how many parts are listed (`35 of 62 parts are listed`). A `depth` that is not 1, 2 or 3 is clamped, and `depthNote` says so.
+
+
 #### Decision records
 
 A decision record says what Resolve was asked, which parts it picked and why, and what it rejected. It only reports what the result already said. It never ranks or picks anything itself, and every picked id is a real part from the learned files.
 
+- `handoff --out <dir>`: always writes `decision.json` + `decision.md` next to the handoff (`--no-record` to skip).
 - `brief "<request>" --record <dir>` and `recipe "<screen> with <parts>" --compose --record <dir>`: write `decision-brief` or `decision-compose` `.json` + `.md` there. Without `--record` nothing is written, and the printed answer is the same. An existing record there is not replaced without `--force`. A folder that cannot be written is an error that names it (`ok:false` with `--json`).
-- MCP (advanced): `record: true` on `brief` and `recipe` (with `compose`) stores the record in `.resolve/decisions/<kind>-<words>-<hash>.json` (unique per record) and adds only its path as `decisionRecord`. `decision_record` with no `ref` lists them; with `ref` it reads one: a name from that list, or a `decision*.json` path. Anything else is refused, and the file is checked against the record schema.
+- MCP (advanced): `record: true` on `brief`, `recipe` (with `compose`) and `get_handoff` stores the record in `.resolve/decisions/<kind>-<words>-<hash>.json` (unique per record) and adds only its path as `decisionRecord`. `decision_record` with no `ref` lists them; with `ref` it reads one: a name from that list, or a `decision*.json` path. Anything else is refused, and the file is checked against the record schema.
 - `resolve decisions [--json]` lists the stored records.
 
-Fields (`schemaVersion` 1): `kind` (brief, compose), `createdAt`, `request` or `screens`, `context`, `asked`, `answers`, `assumptions`, `skip`, `picks` (name, ids, `source`, `match`: fit, bound, placed, to-add, weak, name-guess; `why`, `slot`, `screen`), `rejected` (what and why: weak, no match, retired, not a library component), `recipe` (saved, composed, matched or asked; proposal id), `readAsContext`, `openQuestions`, `next` (brief's compose offer or saved recipe).
+Fields (`schemaVersion` 1): `kind` (brief, compose, handoff), `createdAt`, `request` or `screens`, `context`, `asked`, `answers`, `assumptions`, `skip`, `picks` (name, ids, `source`, `match`: fit, bound, placed, to-add, weak, name-guess; `why`, `slot`, `screen`), `rejected` (what and why: weak, no match, retired, not a library component), `recipe` (saved, composed, matched or asked; proposal id), `readAsContext`, `openQuestions`, `next` (brief's compose offer or saved recipe).
 
 Follow-up, not in this version: an approved record does not yet skip future brief questions.
 
-#### rules, dsci, approve, reject
+#### rules, soci, approve, reject
 
 ```bash
 npm run resolve -- rules
-npm run resolve -- dsci
+npm run resolve -- soci
 npm run resolve -- approve <proposal-id> --who "Priya"
 npm run resolve -- reject <proposal-id> --who "Priya"
 ```
 
-### The project's own copy of DSCK and DSCI
+### The project's own copy of SOCK and SOCI
 
-Each project you run Resolve in keeps its own copy in `<project>/.resolve/local/`. The project is the nearest folder with `.git`, `package.json` or `.resolve`, never above the git repo's top folder. Outside a git repo, only the current folder counts, and only when it has one of those. With no project, Resolve keeps no copy, so it never writes into an unrelated parent folder. The copy is a rebuildable cache: `resolve-setup` adds `.resolve/local/` to `.gitignore`, and nothing Resolve decides reads it. Every run (CLI command or MCP tool call) syncs it from the store when the store changed:
+Each project you run Resolve in keeps its own copy in `<project>/.resolve/local/` (the project is the nearest folder with `.git`, `package.json` or `.resolve`). Every run (CLI command or MCP tool call) syncs it from the store when the store changed:
 
 - `components.json`: every component and component set. New ones are added, changed ones get a new fingerprint and `updatedAt`. A component that left the library is kept and marked `stale` with `staleSince`. Nothing is deleted.
-- `dsck.json`: the DSCK facts, refreshed from the store each time.
-- `dsci.json`: the DSCI proposals. An approved proposal stays approved. If the store's version of it changes, the approved version is kept, the change waits under `incoming` and the proposal is flagged `changed`. An approved proposal that names a stale component is flagged `staleComponent`. Sync never approves anything. Only `resolve approve <id> --who <name>` does.
+- `sock.json`: the SOCK facts, refreshed from the store each time.
+- `soci.json`: the SOCI proposals. An approved proposal stays approved. If the store's version of it changes, the approved version is kept, the change waits under `incoming` and the proposal is flagged `changed`. An approved proposal that names a stale component is flagged `staleComponent`. Sync never approves anything. Only `resolve approve <id> --who <name>` does.
 
-Edit the store, not the copy. A file in the copy that someone edited by hand is left as it is, with one warning and a `next:` step, and is no longer synced. `resolve sync` replaces it and keeps your version as `<name>.edited.json`; deleting the file also brings it back. A read-only project folder gets one warning, then Resolve skips the copy quietly. Problems are warnings with a `next:` step on stderr and never stop the run. `resolve sync` forces a sync and prints the report. `RESOLVE_PROJECT_DIR` picks the folder; `RESOLVE_PROJECT_COPY=0` turns the copy off. Resolve never writes the copy into your home folder or into the store.
+Problems are warnings with a `next:` step on stderr and never stop the run. `resolve sync` forces a sync and prints the report. `RESOLVE_PROJECT_DIR` picks the folder; `RESOLVE_PROJECT_COPY=0` turns the copy off. Resolve never writes the copy into your home folder or into the store.
 
-`rules` lists human-written bind rules (must use / must not use / prefer; see [`docs/BIND-RULES.md`](BIND-RULES.md)). `dsci` lists suggestions made from real use. Nothing is ever applied automatically. `approve` and `reject` record who decided (see [`docs/DSCI.md`](DSCI.md)).
+`rules` lists human-written bind rules (must use / must not use / prefer; see [`docs/BIND-RULES.md`](BIND-RULES.md)). `soci` lists suggestions made from real use. Nothing is ever applied automatically. `approve` and `reject` record who decided (see [`docs/SOCI.md`](SOCI.md)).
 
 #### cousins
 
@@ -915,25 +970,15 @@ npm run resolve -- check "button"
 
 Optional. They look around the stored graph: a summary, a small related set, the shortest relationship between two things, a short brief on one node, and a variant to use plus retired ones to avoid. Agents should prefer `recommend` and `resolve`.
 
-#### score
+#### gaps
 
-```bash
-export RESOLVE_HOME=$(mktemp -d)        # a scratch store, so your real one is untouched
-npm run resolve -- ingest scoreboard/fixture/library.json --role library --name "Scoreboard fixture"
-npm run resolve -- score --golden scoreboard/golden --workspace fixture
-```
-
-The headline number is `npm run resolve -- score phrases` (designer phrases). The command above is the golden set, a secondary regression check on 75 cases. It scores the library that is in the store, so ingest the sample library first (as above); on an empty store, or on a library without the parts the set asks for, it stops with an error. `--workspace <name>` is only the name the run is saved under (`RESOLVE_HOME/scoreboard`). It exits non-zero if anything was invented or a card is over its size. `npm run resolve -- score --init` writes a starter set from the library you already learned. See [`docs/SCOREBOARD.md`](SCOREBOARD.md).
-
-`npm run resolve -- score phrases [--phrases <path>] [--json]` is the headline scoreboard. It scores designer-worded phrases against `recommend` and prints top-1, top-3, empty-correct, invented, and retired first. It reads the team's own `<store>/scoreboard/phrases/*.json` when there are any. Otherwise it reads the built-in `scoreboard/phrases/*.json` in the checkout, but only when the store holds the sample library (`scoreboard/fixture`); on any other library it stops and asks for team phrases. The two sets are never added together. `--phrases` reads only that path. `score phrase` and `score Phrases` work too; any other word after `score` is an error. Each phrase has an `id`, a `phrase`, a `type` and an `expect`: part names, `"none"`, or `"weak"` (empty, or a pick named in `accept`). The detail table also reports false-empty and wrong-cousin, per type. It exits non-zero on any invent or retired-recommended. A phrase naming a part the library lacks is skipped and listed, and a run where nothing could be scored fails. Details in [`docs/SCOREBOARD.md`](SCOREBOARD.md#designer-phrase-set).
-
-`npm run resolve -- gaps [--json]` lists what designers asked `recommend` for (MCP tool or CLI) that came back empty or as a weak match, and screen asks with no mapped screen of that job, from `<store>/scoreboard/gaps.jsonl`. The same ask, ignoring letter case and spacing, is one row with a count and the last date, most asked first. `score phrases`, `recipe` and `resolve` do not add to it. Writing the file never fails a `recommend`. The file is under `scoreboard/`, which the `resolve-setup` ignore block already keeps out of git. Delete it to start over.
+`npm run resolve -- gaps [--json]` lists what designers asked `recommend` for (MCP tool or CLI) that came back empty or as a weak match, and screen asks with no mapped screen of that job, from `<store>/gaps.jsonl`. The same ask, ignoring letter case and spacing, is one row with a count and the last date, most asked first. `recipe` and `resolve` do not add to it. Writing the file never fails a `recommend`. The `resolve-setup` ignore block keeps `.resolve/gaps.jsonl` out of git. Delete it to start over.
 
 #### The MCP tools: 8 by default, 17 with the advanced set
 
 This is the Figma mode. Only the active mode's tools are offered: `code` mode offers `code_scan`, `code_pick`, `code_check` and `code_map` instead, and `both` offers all 12 default tools. See [Modes](#modes-figma-code-or-both).
 
-The same abilities are offered to AI tools as 8 MCP tools by default: `learn_library`, `recipe`, `brief`, `recommend`, `resolve`, `get_example`, `verify_frame` and `check_cousins`. Set `RESOLVE_MCP_ADVANCED=1` for 8 more (16 in all): `list_dsci`, `approve_proposal`, `reject_proposal`, `list_recipes`, `get_ingredients`, `list_graphs`, `spec_map` and `decision_record`. They return the same cards as the command line. `get_ingredients` (see [ingredients](#ingredients)) is in the advanced set. `code_map` is the one map tool, on the code workflow: pairs, unmatched, `suggest`, and `action` `scan`, `suggest`, or `review`. `code_map_scan`, `code_map_suggest`, and `code_map_review` still run when the advanced switch is on and say to use `code_map`. The [slash commands](#slash-commands-in-detail), including `/code-map`, are also offered as MCP prompts (`prompts/list`, `prompts/get`); prompts are not tools and do not change the count.
+The same abilities are offered to AI tools as 8 MCP tools by default: `learn_library`, `recipe`, `brief`, `recommend`, `resolve`, `get_example`, `verify_frame` and `check_cousins`. Set `RESOLVE_MCP_ADVANCED=1` for 9 more (17 in all): `list_soci`, `approve_proposal`, `reject_proposal`, `list_recipes`, `get_ingredients`, `get_handoff`, `list_graphs`, `spec_map` and `decision_record`. They return the same cards as the command line. `get_ingredients` (see [ingredients](#ingredients)) and `get_handoff` (see [handoff](#handoff)) are in the advanced set. `code_map` is the one map tool, on the code workflow: pairs, unmatched, `suggest`, and `action` `scan`, `suggest`, or `review`. `code_map_scan`, `code_map_suggest`, and `code_map_review` still run when the advanced switch is on and say to use `code_map`. The [slash commands](#slash-commands-in-detail), including `/code-map`, are also offered as MCP prompts (`prompts/list`, `prompts/get`); prompts are not tools and do not change the count.
 
 ### Team config files
 
@@ -1039,7 +1084,7 @@ An entry can describe a component that templates use through a selector. Add `se
 - A bad selector value drops only the selector fields of that entry, never its code line. The reason is listed under `Angular fields ignored (code line still used)` in `code-map` (`angularIgnored` in JSON), for example `selector must look like acme-button, [acmeTooltip] or button[mat-button], a[mat-button]`, `use module or standalone: true, not both`, `'module' needs an Angular selector`, or `'selector' is an Angular field; set framework to angular` (on a `"framework": "react"` entry). Nothing is quietly changed. The CSV import is stricter: a bad selector value there is a row error, so it gets fixed before the map is written.
 - One component, one entry: an import-only entry and a selector entry for the same component are a `conflict` (`a React and an Angular entry disagree; keep one entry per component`). The exception is the usual retired rule: if one of the two is retired and the other current, the current one is used.
 
-Where the selector fields show: the ingredient card (text and `angular` in JSON, also `useAngular` for a retired part's replacement), the `resolve` card (`angular`, next to `code`), the `recommend` card (a short `angular` line such as `<acme-button>, AcmeButtonModule`, only when it fits in 600 characters), the `verify` retired lines, and `code-map` (a count line such as `4 components have a selector (incl. 1 retired)`, and the selector on retired lines). A retired part's own code is left off the card. The replacement's code is the only code line. With no selector entries, the cards and reports read as they did before PR #36, except that a retired part no longer prints its old code.
+Where the selector fields show: the ingredient card (text and `angular` in JSON, also `useAngular` for a retired part's replacement), the `resolve` card (`angular`, next to `code`), the `recommend` card (a short `angular` line such as `<acme-button>, AcmeButtonModule`, only when it fits in 600 characters), the `verify` retired lines, `code-map` (a count line such as `4 components have a selector (incl. 1 retired)`, and the selector on retired lines), and the [handoff sheet](#handoff). A retired part's own code is left off the card. The replacement's code is the only code line. With no selector entries, the cards and reports read as they did before PR #36, except that a retired part no longer prints its old code.
 
 `resolve code-map` reports `mapped`, `retired`, `unmapped`, `ambiguous`, `conflict`, `stale` (an entry whose component is not in the library, with its file key), `ignored`, plus lists of retired parts (with code and replacement) and bad `replacedBy`. Only real components and component sets are counted: variants, remote stubs and `_`/`base` parts are not.
 
@@ -1080,22 +1125,23 @@ What Resolve does, exactly. It depends on whether you have a code map:
 - **A pass means something.** `verify` says "Verified" only when at least one placed piece was checked by its own component id or key. A layer-name match is "name-only" and a bare list or an empty frame is "nothing checked". Neither is a pass. A layer renamed on the canvas still verifies by id, and the card says the label differs.
 - **Retired parts and private parts.** Private parts (names starting with `_` or `.`) come back only when you ask for that exact name. Retired parts are never the pick `recommend` tells you to place, with or without a code map. Asking for a retired name returns the live replacement and says so. A retired part with no live replacement comes back as "Use none" — it is not placed. Exact case-sensitive `resolve` of that name still returns the retired master, flagged. Exact rules are in [Retired and old components](#retired-and-old-components).
 - **Only people change rules.** Bind rules, recipes, synonyms and code maps change when a person edits them or approves a proposal.
-- **Small cards.** `recommend` stays within 600 characters, `resolve` within 2,000 and `recipe` within 2,000. `verify` aims for 600 when it finds a problem; a check that passes many components can be longer. A verify card that shows retired parts stays within 600 unless the failures alone are longer; then the card is as long as it was before the code map, plus the short pointer to `resolve code-map --retired`.
+- **Small cards.** `recommend` stays within 600 characters, `resolve` within 2,000 and `recipe` within 2,000. `verify` aims for 600 when it finds a problem; a check that passes many components can be longer (about 760 for five). The largest seen on the repo's test set: recommend 600, verify 559, resolve 978, recipe 964. A verify card that shows retired parts stays within 600 unless the failures alone are longer (about 17 invented names); then the card is as long as it was before the code map, plus the short pointer to `resolve code-map --retired`.
 - **No token in the repo.** Never store a Figma token in files.
 
-Numbers measured on 2026-11-09. The automated suite that produced them is not in this checkout. `score` still runs against a phrase folder you pass:
+Numbers from the repo's own checks (run `npm test` to reproduce):
 
 | Check | Result |
 | --- | --- |
-| Phrase scoreboard (headline) | 118 phrases = 88 expected a part + 30 expected empty. top-1 87/88, top-3 87/88, empty-correct 30/30, invented 0, retired 0. Measured 2026-11-09 at ba799257fd0a3574fa90b10119288428634187f7. |
-| Golden scoreboard (secondary regression, 75 cases) | recommend 56/56, resolve 59/59, recipe 3/3. Invent 0. Measured 2026-11-09 at ba799257fd0a3574fa90b10119288428634187f7. |
-| Automated suite | Not in this checkout. The tests live outside the repository. |
+| Ingredient card (Acme example library) | Payee picker = Avatar + Button, Payment method row = Avatar + Button; invented parts 0; unmapped parts shown as unmapped |
+| Selector code map (Acme example) | 4 selector entries load with 0 ignored; the CSV example imports to the same map; 14 bad selector values dropped with a reason while the code line stays; 5 real selector forms and input aliases accepted |
+| Handoff sheet (Acme example) | Send money warns about the retired Old Button, and `--strict` refuses it (draft or not); after the fix, 3 components, 3 linked to code, 2 parts, verify PASS, matches the golden file; 0 invented code lines. Receipt warns as `not-found` (`--strict` refuses) (Legacy badge's component is in no learned file); Payment methods' Brand mark labelled `other-library` |
+| Tests | 893 (counted on `main` at `08eb74d`) |
 
-**Top-1** means the first component returned is the right one. **Invent** means a component not in the library. **Leak** means a retired or private component offered as a pick. The golden and phrase sets were written alongside the code, so they are a regression guard and not proof about unseen wording. How the sets are built: [`docs/SCOREBOARD.md`](SCOREBOARD.md).
+**Invent** means a component not in the library. **Leak** means a retired or private component offered as a pick.
 
 ### Limits: what is not tested yet
 
-- Not proven on a real company library over time. The checks above use a sample library and a public-style test library.
+- Not proven on a real company library over time. The checks above use a sample library and a public-style test library. An earlier independent blind test on a sample library moved top-1 on unseen asks from 38% to 83% after PR #19.
 - Code twins are only as good as the map: Resolve does not check that the code component exists or that its props match the Figma variants.
 - The map has no per-variant props, no source path, and no automatic same-name rule yet (all planned).
 - If two entries for one part are both current (or both retired) and disagree, you get "conflict" and no code line; there is no tie-break on purpose.
@@ -1104,12 +1150,12 @@ Numbers measured on 2026-11-09. The automated suite that produced them is not in
 - A replacement chain is followed up to 3 steps; a longer one counts as "no current replacement".
 - With or without a code map, `recommend` does not offer a retired part as the pick to place. An exact retired name with no live replacement says "Use none". `resolve` of that exact name still returns the retired master, flagged.
 - `example` and `cousins` do not use the code map and do not say a part is retired.
-- The code map's selector fields are tested on the made-up Acme map and on a public library fixture.
+- The code map's selector fields and the handoff sheet's suggested inputs are tested on the made-up Acme map and on a public library fixture. Suggested input values are the Figma value in lower case with dashes, keeping letters of any language (`Warn Light` becomes `warn-light`, `Größe` becomes `größe`); check them against the code. An attribute the selector already sets (`acme-button[variant="primary"]`) is not repeated.
 - Not run for this README: anything that needs a Figma account (reading a live Figma link, the published-icon lookup, the Figma login), Codex, the Cursor app and the Claude desktop app. The `npx` install from GitHub, `claude mcp add`, `claude mcp get` and `resolve-setup` were run on a test machine.
 
 ### What the AI receives
 
-MCP tools answer in Markdown. `format` `json` is the same card as one compact JSON line. Both leave out filler: the `cost` block, the rank `score`, a graph id `node:…` sitting next to `figmaNodeId` or `nodeId`, the repeated "Do not Read graph.json" sentence, and `learn_library`'s save-state dump. `ingredients`, `parts`, and `status` print that same Markdown. Other commands, and those three with `--json`, print compact JSON; `--pretty` indents it. With `--strict`, a proper-use error on a passing component check exits 7 (without `--strict` every finding exits 0). JSON `pass` is false for that verdict, and for every other failing verdict. On exit 0 the first line is `PASS · Components: PASS · Proper use: PASS`. PASS stays the first word. Exit 7 starts `FAIL: proper use (N errors, M warnings) · components pass`, and JSON `result` is `proper_use_failed`. A component list with no frame stays `NOTHING CHECKED` and does not add a proper-use block. JSON keeps `builtAt` and the empty `deprecated` and `unresolved` arrays. Without `--strict`, findings exit 0.
+MCP tools answer in Markdown. `format` `json` is the same card as one compact JSON line. Both leave out filler: the `cost` block, the rank `score`, a graph id `node:…` sitting next to `figmaNodeId` or `nodeId`, the repeated "Do not Read graph.json" sentence, `learn_library`'s save-state dump, and a handoff parts table that repeats the parts already listed on each component. File writes (`handoff.json` and the screen sheets) stay indented. `ingredients`, `handoff` (terminal text), `parts`, and `status` print that same Markdown. Other commands, and those four with `--json`, print compact JSON; `--pretty` indents it. A proper-use error on a passing component check exits 7. JSON `pass` is false for that exit, and for every other non-zero exit. On exit 0 the first line is `PASS · Components: PASS · Proper use: PASS`. PASS stays the first word. Exit 7 starts `FAIL: proper use (N errors, M warnings) · components pass`, and JSON `result` is `proper_use_failed`. A component list with no frame stays `NOTHING CHECKED` and does not add a proper-use block. JSON keeps `builtAt` and the empty `deprecated` and `unresolved` arrays. Every other exit code is unchanged.
 
 Every pick, part, and placed copy still carries `fileKey` and `figmaNodeId`. A published master keeps `componentKey`. A real example keeps `ex`. A check with no frame stays `NOTHING CHECKED`. When proper use ran and the exit code is 0, the first line is `PASS · Components: PASS · Proper use: PASS`. Proper-use errors start `FAIL: proper use (N errors, M warnings) · components pass`. It keeps `textChecked`. A retired or deprecated name keeps its replacement. A recipe slot says placed, inside another component, or missing, and an unbound slot keeps the next `recommend` query. Name guesses and other-library parts stay labelled. Audience and a11y are echoed with a source (`document`, `pack <id>`, or `active pack`). A code-map name check keeps the status, the designer sentence, and the exit code.
 
@@ -1124,7 +1170,7 @@ code: AcmePayeePickerComponent from '@acme/payments-angular'
 angular: <acme-payee-picker>, standalone
 ```
 
-The same 14 Acme cards (three recommends, three resolves, one example, two verifies, one recipe, the recipe list, cousins, one ingredient card, and one screen build sheet) are 4,547 tokens as today's JSON and 3,350 as Markdown. Tokens are `ceil(characters / 4)`, summed per card. Removing the filler accounts for about half of that drop (the stripped JSON is 3,995). Those character counts are from that earlier measurement. The file that locked them is not in this checkout.
+The same 14 Acme cards (three recommends, three resolves, one example, two verifies, one recipe, the recipe list, cousins, one ingredient card, and the Send money handoff) are 4,547 tokens as today's JSON and 3,350 as Markdown. Tokens are `ceil(characters / 4)`, summed per card. Removing the filler accounts for about half of that drop (the stripped JSON is 3,995). The count is locked in `tests/server.cards.test.ts`.
 
 ### How Resolve tells the AI about properties
 
@@ -1166,7 +1212,7 @@ Acme, when the library has Compact List:
 
 If two parts tie, the older word score breaks the tie. A one-letter typo still finds the part. A lead is weak only when part of the ask names a different part.
 
-`meaning/` is a generated copy of each component's own name, properties, and description. In every copy, `Aliases:` lines come from the repo's synonym list (`src/data/synonyms.json`), not from the library or its docs. A copy can also carry one published sentence from a public library's own docs, with its source and licence kept in the data file. Acme copies add no other text the pack does not already contain. A `Thin:` line means the description or the guidelines are missing. Rebuild with `node scripts/build-meaning-dsck.mjs meaning`. `recommend` and `brief` keep using the dictionary above.
+`meaning/` is a generated copy of each component's own name, properties, and description. In every copy, `Aliases:` lines come from the repo's synonym list (`src/data/synonyms.json`), not from the library or its docs. A copy can also carry one published sentence from a public library's own docs, with its source and licence kept in the data file. Acme copies add no other text the pack does not already contain. A `Thin:` line means the description or the guidelines are missing. Rebuild with `node scripts/build-meaning-sock.mjs meaning`. `recommend` and `brief` keep using the dictionary above.
 
 AI picks stay off unless `RESOLVE_AI_PICKS=1`. With the switch off, `recommend` is unchanged. `resolve pick` needs a repo checkout for now, because the installed package does not ship the meaning files. An Acme request, when the switch is on:
 
@@ -1210,6 +1256,7 @@ cd resolve
 npm install
 npm run build:server
 npm run resolve -- help
+npm test          # the full test suite
 npm run build     # typecheck + browser build + server build
 ```
 
@@ -1218,9 +1265,8 @@ npm run build     # typecheck + browser build + server build
 - Plug-and-play next to Figma: [`docs/SETUP-MCP.md`](SETUP-MCP.md)
 - Designer guide: [`docs/GUIDE.md`](GUIDE.md)
 - Bind rules and approving a proposal: [`docs/BIND-RULES.md`](BIND-RULES.md)
-- DSCI: [`docs/DSCI.md`](DSCI.md)
+- SOCI: [`docs/SOCI.md`](SOCI.md)
 - Screen recipes: [`docs/RECIPES.md`](RECIPES.md)
-- Accuracy scoreboard: [`docs/SCOREBOARD.md`](SCOREBOARD.md)
 - Cursor steps: [`docs/CURSOR-RESOLVE.md`](CURSOR-RESOLVE.md)
 - Building Resolve: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)
 - How tools plug in: [`docs/INTEGRATIONS.md`](INTEGRATIONS.md)

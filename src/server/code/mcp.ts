@@ -1,5 +1,4 @@
 import { isAbsolute, resolve } from "node:path";
-import { isGitSpec } from "@/adapters/vanilla/read";
 import type { ResolveConfig } from "../mode.ts";
 import { readConfig } from "../mode.ts";
 import { resolveGraph } from "../store";
@@ -10,6 +9,14 @@ import { attachImportReport, linkFigma, mapReport } from "./map.ts";
 import { pickComponents } from "./pick.ts";
 import type { FigmaMaster } from "./scan.ts";
 import { catalogPath, loadCatalog, rescan, saveCatalog, summarize } from "./scan.ts";
+import { configure, freshness, libraryInfo, linkAdvice, usesMdil } from "./provider.ts";
+
+export const MDIL_TOOLS: ToolDefinition[] = [
+  { name: "code_configure", description: "Exact pinned properties, defaults, allowed values and client tokens. Missing properties are unknown. Takes a tag or a readable name; otherwise lists closeMatches.",
+    inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
+  { name: "code_brief", description: "Match a screen request to scoped coded components, guidelines and confirmed recipes.",
+    inputSchema: { type: "object", properties: { request: { type: "string" } }, required: ["request"] } },
+];
 
 export const CODE_TOOL_NAMES = ["code_scan", "code_pick", "code_check", "code_map"] as const;
 
@@ -21,13 +28,12 @@ export const CODE_TOOLS: ToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        repoPath: { type: "string", description: "Repo or folder with the design system, or a git URL. A vanilla HTML/CSS/JS folder counts. Default: config repoPath." },
-        ref: { type: "string", description: "Git ref when repoPath is a git URL." },
+        repoPath: { type: "string", description: "Repo or folder with the design system CSS. Default: config repoPath." },
         cssEntry: { type: "string", description: "Entry stylesheet inside repoPath, e.g. acme-ds/css/acme.css. Default: config cssEntry, else every CSS file." },
         theme: { type: "string", description: "Theme token file inside repoPath (e.g. theme/tokens.css) or a data-theme name." },
         figma: {
           type: "array",
-          description: "Figma components to join with the coded ones (by shared ID ds@semver.tier.name, .resolve/mapping.json, or name): [{ name, nodeId?, fileKey?, variants?, aliases?, description? }] (the description can carry the shared ID). Optional; both mode reads them from the learned library.",
+          description: "Figma components to join with the coded ones (by name, alias or .resolve/mapping.json): [{ name, nodeId?, fileKey?, variants?, aliases? }]. Optional; both mode reads them from the learned library.",
           items: { type: "object", properties: { name: { type: "string" }, nodeId: { type: "string" }, fileKey: { type: "string" }, variants: { type: "array", items: { type: "string" } }, aliases: { type: "array", items: { type: "string" } } }, required: ["name"] },
         },
         list: { type: "boolean", description: "Also return every component with its variants." },
@@ -56,7 +62,7 @@ export const CODE_TOOLS: ToolDefinition[] = [
   {
     name: "code_map",
     description:
-      'One map tool. Default (action links): how Figma components and coded components join, plus the import map when a library is learned. With .resolve/component-map.json in the design-system repo, only confirmed rows in that file and component.json manifests are links. A shared ID (ds@semver.tier.name) on both sides links first (source id). Otherwise a pair is mapped only when confirmed in .resolve/mapping.json or a component.json; a "proposed" line is listed under awaitingReview and is not a link. A name never links on its own. Also lists Figma and coded components with no match. suggest:true adds likely pairs ("suggested"). A same name with no evidence is "risky: same name only". A suggested pair is not a link and is not a bulk confirm. Only an evidence row is. action scan, suggest, or review reads a component package and confirms import pairs (the same work as the older code_map_scan, code_map_suggest, and code_map_review names, which still run and say to use code_map).',
+      'One map tool. Default (action links): how Figma components and coded components join, plus the import map when a library is learned. With .resolve/component-map.json in the design-system repo, only confirmed rows in that file and component.json manifests are links. Otherwise pairs carry a confidence: mapped (confirmed in .resolve/mapping.json; a "proposed" line is listed under awaitingReview and is not a link), exact (same name plus a specific variant, modifier, description, or base parts that match code elements; a generic state does not count). Also lists Figma and coded components with no match. suggest:true adds likely pairs ("suggested"). A same name with no evidence is "risky: same name only". A suggested pair is not a link and is not a bulk confirm. Only an evidence row is. action scan, suggest, or review reads a component package and confirms import pairs (the same work as the older code_map_scan, code_map_suggest, and code_map_review names, which still run and say to use code_map).',
     inputSchema: {
       type: "object",
       properties: {
@@ -79,13 +85,11 @@ export function codeConfig(args: Record<string, unknown> = {}, base: ResolveConf
   const repo = text(args["repoPath"]);
   const cssEntry = text(args["cssEntry"]);
   const theme = text(args["theme"]);
-  const ref = text(args["ref"]);
   return {
     ...base,
-    ...(repo ? { repoPath: repo && (isGitSpec(repo) || isAbsolute(repo)) ? repo : resolve(repo) } : {}),
+    ...(repo ? { repoPath: isAbsolute(repo) ? repo : resolve(repo) } : {}),
     ...(cssEntry ? { cssEntry } : {}),
     ...(theme ? { theme } : {}),
-    ...(ref ? { sourceRef: ref } : {}),
   };
 }
 
@@ -96,26 +100,25 @@ function masters(value: unknown): FigmaMaster[] {
     const name = text(row["name"]);
     const nodeId = text(row["nodeId"]);
     const fileKey = text(row["fileKey"]);
-    const description = text(row["description"]);
     const list = (key: string) => (Array.isArray(row[key]) ? (row[key] as unknown[]).flatMap((v) => (typeof v === "string" && v.trim() ? [v.trim()] : [])) : []);
     const variants = list("variants");
     const aliases = list("aliases");
-    return name ? [{ name, ...(nodeId ? { nodeId } : {}), ...(fileKey ? { fileKey } : {}), ...(variants.length ? { variants } : {}), ...(aliases.length ? { aliases } : {}), ...(description ? { description } : {}) }] : [];
+    return name ? [{ name, canonicalId: text(row.canonicalId), id: text(row.id), ...(nodeId ? { nodeId } : {}), ...(fileKey ? { fileKey } : {}), ...(variants.length ? { variants } : {}), ...(aliases.length ? { aliases } : {}) }] : [];
   });
 }
 
 export function scanTool(cfg: ResolveConfig, args: Record<string, unknown> = {}, graphMasters?: () => FigmaMaster[]) {
   const catalog = rescan(needRepo(cfg));
   const given = masters(args["figma"]);
-  const source = given.length ? given : (graphMasters?.() ?? []);
+  const source = given.length ? given : (cfg.mode === "code" ? [] : graphMasters?.() ?? []);
   const link = source.length ? linkFigma(catalog, cfg, source) : undefined;
   if (link) saveCatalog(cfg, catalog);
   return {
     ...summarize(catalog),
-    saved: catalogPath(cfg),
+    saved: catalog.facts ? null : catalogPath(cfg),
+    ...(catalog.facts ? { library: libraryInfo(catalog.facts.library), scope: catalog.facts.scope } : {}),
     ...(link ? { figmaLinked: link.linked, matchedBy: link.byKind, figmaOnly: link.figmaOnly.slice(0, 20), ...(link.problems.length ? { mappingProblems: link.problems } : {}) } : {}),
     ...(args["list"] === true ? { list: catalog.components.map((c) => ({ name: c.name, kind: c.kind, variants: c.variants.length, description: c.description })) } : {}),
-    ...(catalog.sourceWarnings?.length ? { warnings: catalog.sourceWarnings } : {}),
     next: 'Call code_pick "<what the screen needs>", build with the classes returned, then code_check on the HTML file.',
   };
 }
@@ -132,7 +135,19 @@ export function mapTool(cfg: ResolveConfig, args: { suggest?: boolean; limit?: n
 
 export function pickTool(cfg: ResolveConfig, query: string, limit = 5) {
   if (!query.trim()) throw new Error("`query` is required.");
-  return pickComponents(loadCatalog(needRepo(cfg)), query, limit);
+  const catalog = loadCatalog(needRepo(cfg));
+  const result = pickComponents(catalog, query, limit);
+  const facts = catalog.facts;
+  if (!facts) return result;
+  const first = result.components[0];
+  const matched = Array.isArray(first?.matched) ? first.matched : [];
+  const weak = first && matched.length === 1 && !matched[0]?.startsWith("variant:") &&
+    query.trim().toLowerCase() !== first.name.toLowerCase() && query.trim().includes(" ");
+  return {
+    ...result, library: libraryInfo(facts.library), link: linkAdvice(cfg), scope: facts.scope, guidelines: facts.guidelines, ...freshness(facts),
+    recipes: facts.recipes.filter(r => r.parts.some(tag => result.components.some(c => c.name === tag))),
+    ...(weak ? { guidance: `Weak match: only ${matched[0]} matched; confirm before using.` } : {}),
+  };
 }
 
 export function checkTool(cfg: ResolveConfig, file: string) {
@@ -141,13 +156,15 @@ export function checkTool(cfg: ResolveConfig, file: string) {
 }
 
 function needRepo(cfg: ResolveConfig): ResolveConfig {
-  if (!cfg.repoPath) throw new Error("No repo set. Add repoPath to .resolve/config.json, set RESOLVE_REPO_PATH, or run `resolve code scan --repo <folder>`.");
+  if (!cfg.repoPath && !usesMdil(cfg)) throw new Error("No repo set. Add repoPath to .resolve/config.json, set RESOLVE_REPO_PATH, or run `resolve code scan --repo <folder>`.");
   return cfg;
 }
 
 /** MCP entry. `graphMasters` supplies Figma masters from the learned graph when both workflows are active. Throws plain Errors. */
 export function runCodeTool(name: string, args: Record<string, unknown>, graphMasters?: () => FigmaMaster[]) {
   const cfg = codeConfig(args);
+  if (name === "code_configure") return configure(cfg, text(args.name) ?? "");
+  if (name === "code_brief") return pickTool(cfg, text(args.request) ?? "");
   if (name === "code_scan") return scanTool(cfg, args, graphMasters);
   if (name === "code_pick") return pickTool(cfg, text(args["query"]) ?? "", typeof args["limit"] === "number" ? args["limit"] : 5);
   if (name === "code_map") {

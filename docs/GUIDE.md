@@ -75,29 +75,11 @@ For clone flags, tokens, and the optional browser map, see [For developers](REFE
 
 ## Any library, any stack
 
-Pictures in the README use **Acme**, a made-up library. Resolve works the same on any design system and any code stack: it learns the Figma library you point it at, and the code map holds whatever import line (and selector, inputs and outputs, when your components have them) your team uses. Resolve is also tested on an internal reference library, which has its own phrase board, kept separate from the sample-library board. See [Scoreboard](SCOREBOARD.md#reference-library-board).
+Pictures in the README use **Acme**, a made-up library. Resolve works the same on any design system and any code stack: it learns the Figma library you point it at, and the code map holds whatever import line (and selector, inputs and outputs, when your components have them) your team uses.
 
 ## Linking a Figma component to code
 
 Inference is a draft, not the record. In the design-system repo, `.resolve/component-map.json` lists each pair: the Figma component (key or name), the coded component id, and whether you confirmed or denied it, with your name and the date. Run `code-map --draft` to fill proposed rows. Confirm or deny them one at a time. A proposed row is not a link. A component folder can also hold `component.json` (`id`, and a Figma key or name). That file counts as confirmed. If it disagrees with the map, Resolve reports the conflict and does not pick a side. A deny in the map wins.
-
-A folder of plain HTML, CSS and JS is mapped the same way. Point `repoPath` at it, or pass a git URL and `--ref` to `resolve code scan`. A component is a folder or a file. The shared ID sits on the root element as `data-ds-id`, or in `component.json` as `dsId`.
-
-```html
-<button class="acme-button" data-ds-id="ds@1.4.0.core.button" data-tone="bold">Pay</button>
-```
-
-```css
-.acme-button { color: var(--acme-ink); }
-```
-
-That ID links the button to the Figma component whose description carries `ds@1.4.0.core.button`. The class, the token `--acme-ink`, and `data-tone` are evidence only. A component with no ID is a draft for review (`risky: same name only` when the names match) and is not linked. An ID that is not `ds@<semver>.<tier>.<name>` is a warning with a `next:` step. The command still exits 0.
-
-When the names differ and there is no shared ID, `code-map --suggest` ranks a draft from 0 to 100. AcmeTag in Figma and `pill` in code can score well above a lookalike: props and variants 30, visual match up to 20, parts and slots 15, tokens 15, an alias in `.resolve/mapping.json` 15, the same recipe 10, and name likeness 10. Visual match reads a PNG from `.resolve/figma-images/` (the file name is the component id or the component name) and compares it with a render of the coded component. Resolve does not use a Figma token. With no PNG, or no optional browser, visual match stays 0 and is marked not yet measured, with a next: step. Each signal names the file and line it came from. The score does not link them. `code-map --confirm "AcmeTag=pill" --write-id` writes `data-ds-id` on the pill HTML and `dsId` in `component.json`, and prints a line to paste into the Figma description. Resolve does not edit Figma.
-
-## Check a prototype
-
-When the screen is a working HTML, CSS and JS prototype, run `resolve ready` on the project folder before it goes to developers. The folder holds `project.config.json` (the design system pin: a local path or a git URL, plus a ref), `2-brief/screens.md`, and `4-code/prototype` with `vendor/<name>@<ref>`. Resolve writes `5-readiness/report.md`. Each item is a pass or a warning with a next step. The command exits 0. `--strict` is opt-in. See [Prototype readiness](readiness.md). The Acme sample folder is not in this checkout.
 
 ## Happy path (what you do, what you get)
 
@@ -105,7 +87,7 @@ The steps below are the same for any library. A checkout summary is the generic 
 
 ### 1. Refresh the library (learn / ingest)
 
-Everyday path (Figma MCP + Resolve MCP): ask the agent to `get_metadata` on a library frame, then `learn_library` with that XML, the file key, and `role: library`. Optional: pass `search_design_system` results so cards include the published component key. DSCK lives in `~/.resolve/default` so CLI and MCP share it. A big library is several short passes — Resolve checkpoints and resumes.
+Everyday path (Figma MCP + Resolve MCP): ask the agent to `get_metadata` on a library frame, then `learn_library` with that XML, the file key, and `role: library`. Optional: pass `search_design_system` results so cards include the published component key. SOCK lives in `~/.resolve/default` so CLI and MCP share it. A big library is several short passes — Resolve checkpoints and resumes.
 
 Placing a component into a **different** Figma file needs the library published, and `search_design_system` output passed as `libraries`. Otherwise build inside the library file.
 
@@ -393,7 +375,7 @@ Optional allow / deny for the whole library: `.resolve/library-rules.json` with 
 
 If icons live in their own Figma library (or on a page of stubs), list them in `.resolve/icon-libraries.json` by file name, file key, or page name (`{ "libraries": ["Acme Icons", { "fileKey": "ICONS" }, { "page": "Acme Icons Page" }] }`). Remote masters in another file need ingest with `FIGMA_ACCESS_TOKEN` so Resolve can look up the published component and stamp that source file/page on the stub; without that, the list cannot match those stubs. Those masters come back when the ask is for an icon, or for that icon’s exact distinctive name. An unmatched name prints once on stderr (skipped if the lookup could not run); a name that matches the main library is ignored.
 
-**Bind rules** (require this master for this slot, forbid deprecated, prefer library A over B) live in `.resolve/bind-rules.json`. How to write one and how to approve a suggestion: [Bind rules and proposals](BIND-RULES.md). Usage can also suggest recipe slot changes, official variants, deprecation reviews, and wrong-cousin fixes — you still approve each one: [DSCI](DSCI.md).
+**Bind rules** (require this master for this slot, forbid deprecated, prefer library A over B) live in `.resolve/bind-rules.json`. How to write one and how to approve a suggestion: [Bind rules and proposals](BIND-RULES.md). Usage can also suggest recipe slot changes, official variants, deprecation reviews, and wrong-cousin fixes — you still approve each one: [SOCI](SOCI.md).
 
 ---
 
@@ -403,7 +385,7 @@ Be honest with yourself and with agents:
 
 - **Not a Figma replacement.** You still design, comment, and ship in Figma.
 - **Does not create components.** Recipes and packs only point at masters that already exist.
-- **Does not stay live by itself.** Changing Figma does nothing until you ingest again. A pending proposal is only a suggestion until you approve it. DSCI never auto-applies.
+- **Does not stay live by itself.** Changing Figma does nothing until you ingest again. A pending proposal is only a suggestion until you approve it. SOCI never auto-applies.
 
 ---
 
@@ -446,8 +428,7 @@ Resolve is case-sensitive for deprecated and private masters. The exact-case nam
 ## Where to go next
 
 - **You are a designer using Resolve** — you are in the right file. Keep this tab.
-- **You want to write a bind rule or approve a suggestion** — [Bind rules and proposals](BIND-RULES.md) and [DSCI](DSCI.md).
+- **You want to write a bind rule or approve a suggestion** — [Bind rules and proposals](BIND-RULES.md) and [SOCI](SOCI.md).
 - **You want to add or replace a screen pack** — [Screen recipes](RECIPES.md) (JSON details under a short plain-English intro).
-- **You want to see if Resolve is picking the right masters** — [Scoreboard](SCOREBOARD.md). It scores a sample library offline, and the same command scores a library you learned from Figma.
 - **You work mainly in Cursor** — [Cursor + Resolve](CURSOR-RESOLVE.md) is the same happy path with editor wiring.
 - **You are building Resolve itself** — [Architecture](ARCHITECTURE.md) and [Integrations](INTEGRATIONS.md).

@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { DesignGraphSchema, type DesignGraph } from "@/core/model";
 import { SourceDocumentSchema } from "@/core/ingestion/types";
 import { adaptFigmaRestFile } from "@/core/ingestion/adapters/figmaRest";
@@ -7,7 +6,7 @@ import { adaptFigmaMcpMetadata } from "@/core/ingestion/adapters/figmaMcp";
 import { fetchFigmaRestDocument, figmaAccessToken } from "@/core/ingestion/adapters/figmaRestSource";
 import { buildGraph } from "@/core/transform";
 import {
-  describeRole, hasStrict,
+  describeRole,
   iconLibraryWarnings,
   indexGraph,
   parseIngestRole,
@@ -21,7 +20,6 @@ import {
   missingGraphMessage,
   resolveGraph,
   saveIngestedFile,
-  storeRoot,
   workspacePath,
 } from "./store";
 
@@ -211,11 +209,10 @@ export function existingEntries(path: string): unknown[] {
   }
 }
 
-export { hasStrict };
 let jsonPretty = false;
 
-/** Findings never stop Resolve (exit 0). `--strict` (CI, any case, or --strict=true) sets the finding's exit code. */
-export const strictExit = (args: readonly string[], code: number) => { if (code !== 0 && hasStrict(args)) process.exitCode = code; };
+/** Findings never stop Resolve (exit 0). `--strict` (CI) sets the finding's exit code. */
+export const strictExit = (args: readonly string[], code: number) => { if (code !== 0 && args.includes("--strict")) process.exitCode = code; };
 
 export function printJson(value: unknown): void {
   const text = jsonPretty ? JSON.stringify(value, null, 2) : JSON.stringify(value);
@@ -233,12 +230,6 @@ export function withJsonErrors(args: string[], run: () => void, query?: string):
     process.exitCode = 1;
     return false;
   }
-}
-
-export function defaultGoldenDir(): string {
-  const stored = join(storeRoot(), "scoreboard", "golden");
-  if (existsSync(stored)) return stored;
-  return resolve("scoreboard/golden");
 }
 
 export function setJsonPretty(next: boolean): boolean {

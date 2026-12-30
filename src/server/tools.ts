@@ -1,17 +1,16 @@
 import { TextInputError } from "@/core/ingestion/textStamps";
-import { READY_TOOL, runReadyTool } from "@/ready/run.ts";
-import { CODE_TOOL_NAMES, CODE_TOOLS, runCodeTool } from "./code/mcp.ts";
-import { mapToolsIfEnabled, runMapTool } from "./mapHook.ts";
+import { CODE_TOOL_NAMES, CODE_TOOLS, MDIL_TOOLS, runCodeTool } from "./code/mcp.ts";
+import { usesMdil } from "./code/provider.ts";
 import { graphMasters } from "./graphMasters.ts";
 import { asStringList, parseLearnOutline } from "./toolArgs.ts";
 import type { Mode } from "./mode.ts";
-import { activeMode, includesPack } from "./mode.ts";
+import { activeMode, includesPack, readConfig } from "./mode.ts";
 import {
   applyFreshness,
   BindRuleError,
   componentUsageCard,
   freshnessSummary,
-  listDsci,
+  listSoci,
   mergeBindRules,
   parseLibraryRules,
   capRecipePayload,
@@ -30,28 +29,28 @@ import {
   withScreenType,
   parseIngestRole,
   ingredientCard,
-  HANDOFF_OFF, handoffEnabled, handoffSheet,
+  handoffSheet,
   type HandoffPack,
   applyBriefIntent,
   briefAnswerLines,
   briefAnswerParts,
   briefAnswers,
   briefScreen,
-  BriefAnswerError, renamedTo,
+  BriefAnswerError,
 } from "@/core/query";
 import { presentToolResult, type ToolCardFormat } from "./cards";
 import { learnLibrary } from "./learn";
-import { DEPRECATED_INSTEAD, deprecationNotice, REMOVED_MCP_TOOLS, warnDeprecated, withDeprecation } from "./deprecations";
+import { DEPRECATED_INSTEAD, REMOVED_MCP_TOOLS, withDeprecation } from "./deprecations";
 import {
   listGraphs,
   loadContextBind,
   loadRecipes,
   missingGraphMessage,
   readLibraryRules,
-  readDsck,
+  readSock,
   readWorkspace,
   resolveGraph,
-  saveDsck,
+  saveSock,
   storeInfo,
   readBindRules,
   readPlaceholders,
@@ -64,15 +63,12 @@ import { callCodeMapAlias } from "./codeMapMcp";
 import { SPEC_TOOLS, runSpecTool } from "./specMcp";
 import { DECISION_TOOLS, RECORD_PROPERTY, recordProblem, runDecisionTool, withDecisionRecord } from "./decisionMcp";
 import { composeProblem, runCompose } from "./composeCommand";
-import { CONFIGURE_TOOL, configureFromArgs } from "./configureCommand";
-import { HANDOFF_TOOL } from "./handoffCommand";
-import { graphIdProperty, screenContextProperties } from "./toolFields";
 import { recordVerifyUsage } from "./verifyRecord";
 
 export { recordVerifyUsage };
 
 /**
- * Optional MCP tools. The default surface is learn_library, recipe, brief, recommend, configure, resolve,
+ * Optional MCP tools. The default surface is learn_library, recipe, recommend, resolve,
  * get_example, verify_frame, and check_cousins. Set RESOLVE_MCP_ADVANCED=1 for the rest.
  * Do not Read graph.json. Graph stays on disk.
  */
@@ -83,12 +79,30 @@ export interface ToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
+const graphIdProperty = {
+  graphId: {
+    type: "string",
+    description: "Graph to query. Optional when exactly one graph is stored.",
+  },
+};
+
+/** Who the screen is for, and the accessibility bar. From the requirements or FSD, or the context pack. */
+const screenContextProperties = {
+  audience: {
+    type: "string",
+    description: "Who the screen is for, taken from the requirements or FSD. Overrides the context pack for this call. Leave off when the document does not say.",
+  },
+  a11y: {
+    type: "string",
+    description: 'Accessibility bar from the requirements or FSD, e.g. "wcag-aa". Overrides the context pack for this call. Leave off when the document does not say. Does not run an audit.',
+  },
+};
+
 export const DEFAULT_TOOL_NAMES = [
   "learn_library",
   "recipe",
   "brief",
   "recommend",
-  "configure",
   "resolve",
   "get_example",
   "verify_frame",
@@ -107,8 +121,9 @@ const formatProperty = {
 /** Figma pack tools only in figma/both, code pack tools only in code/both. */
 export function listToolDefinitions(advanced = process.env["RESOLVE_MCP_ADVANCED"] === "1", mode: Mode = activeMode()): ToolDefinition[] {
   const allowed = new Set<string>(DEFAULT_TOOL_NAMES);
-  const figma = includesPack(mode, "figma") ? (advanced ? TOOLS : TOOLS.filter((tool) => allowed.has(tool.name))).filter((tool) => tool.name !== "get_handoff" || handoffEnabled()) : [];
-  const tools = [...figma, ...(includesPack(mode, "code") ? [...CODE_TOOLS, READY_TOOL] : []), ...mapToolsIfEnabled()];
+  const figma = includesPack(mode, "figma") ? (advanced ? TOOLS : TOOLS.filter((tool) => allowed.has(tool.name))) : [];
+  const tools = [...figma, ...(includesPack(mode, "code") ? CODE_TOOLS : [])];
+  if (includesPack(mode, "code") && usesMdil(readConfig())) tools.push(...MDIL_TOOLS);
   // A shared input (format, graphId, a11y, freshness...) is described in full once; later tools point back to it.
   const firstSeen = new Map<string, string>();
   return tools.map((tool) => {
@@ -126,7 +141,7 @@ export function listToolDefinitions(advanced = process.env["RESOLVE_MCP_ADVANCED
   });
 }
 
-const CODE_TOOL_SET = new Set<string>(CODE_TOOL_NAMES);
+const CODE_TOOL_SET = new Set<string>([...CODE_TOOL_NAMES, ...MDIL_TOOLS.map(tool => tool.name)]);
 
 const freshnessProperties = {
   fileKey: { type: "string", description: "Figma file key for the freshness check." },
@@ -138,7 +153,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "learn_library",
     description:
-      "Load or update DSCK from Figma MCP output. Pass get_metadata XML as metadataXml plus fileKey and role (library|product). Optional libraries = search_design_system / get_libraries (stamps published component keys). Pass designContext too when you have it: metadata usually has no characters, and learn keeps master default text only from real characters. Incremental and resumable across sessions — use that for big libraries (view/free seats have a low read quota; progress is saved). Needs a paid Figma MCP seat (Dev/Full) or a REST token ingest. Do not invent a hand-built capture.",
+      "Load or update SOCK from Figma MCP output. Pass get_metadata XML as metadataXml plus fileKey and role (library|product). Optional libraries = search_design_system / get_libraries (stamps published component keys). Pass designContext too when you have it: metadata usually has no characters, and learn keeps master default text only from real characters. Incremental and resumable across sessions — use that for big libraries (view/free seats have a low read quota; progress is saved). Needs a paid Figma MCP seat (Dev/Full) or a REST token ingest. Do not invent a hand-built capture.",
     inputSchema: {
       type: "object",
       properties: {
@@ -174,7 +189,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "recommend",
     description:
-      "Intent in, ranked library masters out. A bare screen job (inquiry, summary, approval or payment screen) answers from mapped screens instead: approaches with masters in order. Ranks by name/intent, variant props, where-used and sibling co-occurrence, live over stale, deprecated demoted. Bind rules (.resolve/bind-rules.json) require/forbid/prefer. The top pick has a one-line why (DSCK facts, 'used N× in file', or 'not verified on a screen yet') and, when a real populated instance is known, an ex id (or fileKey:nodeId when it lives in another file). No example is omitted. Call get_example for the other hits and for file key, screen, variant, structure, and sizing. Clone that instance and replace content; do not start from the default variant. Set context from the requirements or FSD: pack, or only the product, journey, audience, and a11y that document states. Do not ask for those four. The card echoes that context with its source (document, pack <id>, or active pack). Pass the same context on recipe and verify_frame. Every pick shows fileKey and figmaNodeId. The structured card is capped at 600 characters; Markdown is shorter. Empty candidates means stop. Do not invent a component. Do not Read graph.json.",
+      "Intent in, ranked library masters out. A bare screen job (inquiry, summary, approval or payment screen) answers from mapped screens instead: approaches with masters in order. Ranks by name/intent, variant props, where-used and sibling co-occurrence, live over stale, deprecated demoted. Bind rules (.resolve/bind-rules.json) require/forbid/prefer. The top pick has a one-line why (SOCK facts, 'used N× in file', or 'not verified on a screen yet') and, when a real populated instance is known, an ex id (or fileKey:nodeId when it lives in another file). No example is omitted. Call get_example for the other hits and for file key, screen, variant, structure, and sizing. Clone that instance and replace content; do not start from the default variant. Set context from the requirements or FSD: pack, or only the product, journey, audience, and a11y that document states. Do not ask for those four. The card echoes that context with its source (document, pack <id>, or active pack). Pass the same context on recipe and verify_frame. Every pick shows fileKey and figmaNodeId. The structured card is capped at 600 characters; Markdown is shorter. Empty candidates means stop. Do not invent a component. Do not Read graph.json.",
     inputSchema: {
       type: "object",
       properties: {
@@ -195,7 +210,7 @@ export const TOOLS: ToolDefinition[] = [
         budgetChars: { type: "number", description: "Hard cap on the structured card, in characters. Default 600. Markdown is shorter." },
         answers: {
           type: "object",
-          description: "Briefing answers. Topics: shape, states, platform, part. states and part may be lists. Pass every part chosen so far. At most 3 answers. Unknown topic or option is an error.",
+          description: "Briefing answers. Topics: shape, states, platform. states may be a list. At most 3 answers. Unknown topic or option is an error.",
           additionalProperties: true,
         },
         ...freshnessProperties,
@@ -203,11 +218,10 @@ export const TOOLS: ToolDefinition[] = [
       required: ["intent"],
     },
   },
-  CONFIGURE_TOOL,
   {
     name: "brief",
     description:
-      "Before recommend on a screen request. Asks at most 3 multiple-choice questions, and only when the request fits the library and the answer would change the component. Topics: data shape (list, form, summary, counts), states (empty, loading, error, pending; more than one allowed), and platform. When 2+ parts compete for one ask, it asks which part. No screen-type goal question. Options are live masters. Platform is asked only when the best part comes in platform versions (Desktop Nav, Mobile Nav); a platform word alone is not a component. Nothing that fits returns no match and no questions. 'Just build' (also 'go ahead and build' or 'build without asking') asks nothing; with no match it returns no candidates. Pass answers to recommend and configure; they change the parts. Unknown topic, unknown option, empty value, a duplicate, or more than 3 answers is an error. Do not invent a component. Do not Read graph.json.",
+      "Before recommend on a screen request. Asks at most 3 multiple-choice questions, and only when the request fits the library and the answer would change the component. Topics: data shape (list, form, summary, counts), states (empty, loading, error, pending; more than one allowed), and platform. No screen-type goal question. Options are live masters. Platform is asked only when the best part comes in platform versions (Desktop Nav, Mobile Nav); a platform word alone is not a component. Nothing that fits returns no match and no questions. 'Just build' (also 'go ahead and build' or 'build without asking') asks nothing; with no match it returns no candidates. Pass answers to recommend and get_handoff; they change the parts. Unknown topic, unknown option, empty value, a duplicate, or more than 3 answers is an error. Do not invent a component. Do not Read graph.json.",
     inputSchema: {
       type: "object",
       properties: {
@@ -216,7 +230,7 @@ export const TOOLS: ToolDefinition[] = [
         request: { type: "string", description: "The screen request, in the designer's words." },
         answers: {
           type: "object",
-          description: "Answers already given. shape and platform take one option. states takes one or more. part takes one option per open part question: pass every part chosen so far, as a list or repeated. At most 3 answers. A part value must be one of that question's options.",
+          description: "Answers already given. shape and platform take one option. states takes one or more. At most 3 answers.",
           additionalProperties: true,
         },
         pack: { type: "string", description: "Context pack id. Same rules as recommend." },
@@ -259,7 +273,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "resolve",
     description:
-      "I know the name, give me the id. Exact master name or id always returns fileKey and figmaNodeId even when unused (zero instances). One-line why from DSCK facts. Pass the same context as recommend (pack, or product, journey, audience, a11y). The card echoes that context with its source. screenType/journey/domain break cousin ties. A deprecated master comes back flagged, plus its live replacement. Names starting with _ or . return only on an exact name; a fuzzy ask does not. Unknown name: the card says it was not found and to call recommend, not an empty list. Frame names return a screen inventory. The structured card is capped at about 2000 characters; Markdown is shorter.",
+      "I know the name, give me the id. Exact master name or id always returns fileKey and figmaNodeId even when unused (zero instances). One-line why from SOCK facts. Pass the same context as recommend (pack, or product, journey, audience, a11y). The card echoes that context with its source. screenType/journey/domain break cousin ties. A deprecated master comes back flagged, plus its live replacement. Names starting with _ or . return only on an exact name; a fuzzy ask does not. Unknown name: the card says it was not found and to call recommend, not an empty list. Frame names return a screen inventory. The structured card is capped at about 2000 characters; Markdown is shorter.",
     inputSchema: {
       type: "object",
       properties: {
@@ -342,19 +356,19 @@ export const TOOLS: ToolDefinition[] = [
     },
   },
   {
-    name: "list_dsci",
+    name: "list_soci",
     description:
-      "List DSCI proposals (require-rule, recipe-update, variant-candidate, deprecation-candidate, wrong-cousin). Usage facts write themselves; DSCI never auto-applies. Approve or reject with approve_proposal / reject_proposal (this advanced surface, confirmedBy required).",
+      "List SOCI proposals (require-rule, recipe-update, variant-candidate, deprecation-candidate, wrong-cousin). Usage facts write themselves; SOCI never auto-applies. Approve or reject with approve_proposal / reject_proposal (this advanced surface, confirmedBy required).",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "approve_proposal",
     description:
-      "Human-only. Apply a pending DSCI proposal to bind-rules.json and append an audit line (confirmedBy, when, proposal id, before/after). Rules never auto-change. Advanced surface. Needs RESOLVE_MCP_ADVANCED=1 and confirmedBy.",
+      "Human-only. Apply a pending SOCI proposal to bind-rules.json and append an audit line (confirmedBy, when, proposal id, before/after). Rules never auto-change. Advanced surface. Needs RESOLVE_MCP_ADVANCED=1 and confirmedBy.",
     inputSchema: {
       type: "object",
       properties: {
-        proposalId: { type: "string", description: "Pending DSCI proposal id." },
+        proposalId: { type: "string", description: "Pending SOCI proposal id." },
         confirmedBy: { type: "string", description: "Human name confirming this write. Required. Agents cannot confirm." },
         note: { type: "string", description: "Optional note stored with variant/deprecation decisions." },
       },
@@ -364,11 +378,11 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "reject_proposal",
     description:
-      "Human-only. Reject a pending DSCI proposal. Appends an audit line. Does not change bind-rules.json. Advanced surface. Needs RESOLVE_MCP_ADVANCED=1 and confirmedBy.",
+      "Human-only. Reject a pending SOCI proposal. Appends an audit line. Does not change bind-rules.json. Advanced surface. Needs RESOLVE_MCP_ADVANCED=1 and confirmedBy.",
     inputSchema: {
       type: "object",
       properties: {
-        proposalId: { type: "string", description: "Pending DSCI proposal id." },
+        proposalId: { type: "string", description: "Pending SOCI proposal id." },
         confirmedBy: { type: "string", description: "Human name confirming this reject. Required. Agents cannot confirm." },
       },
       required: ["proposalId", "confirmedBy"],
@@ -422,7 +436,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "get_ingredients",
     description:
-      "What is inside a component: the library parts placed directly in it. Follows one variant: pass variant (\"Size=Medium\"), else the first in the set. A placed instance id reads that copy's own parts at every level. Where the copy's insides were not learned, the card says the parts are from the main component (not checked on this screen, or not checked on the copy inside this component). Variant is refused for an instance id. Each part shows fileKey and figmaNodeId, its code component from .resolve/code-map.json, or that there is no code link (never guessed), plus selector, module or standalone, import path, inputs and outputs when the map entry has a selector. A structured card over 12,000 characters is shown less deep, then fewer parts per level, and says what was cut. Ask a part by name for its own card. Status is current, retired (old code, and what to use instead), unconfirmed (a guess from the layer name), other-library, or not-found. Exact name or id only. An unknown name says it was not found and to call recommend. Markdown by default. Advanced surface. Do not Read graph.json.",
+      "What is inside a component: the library parts placed directly in it, for a developer handoff. Follows one variant: pass variant (\"Size=Medium\"), else the first in the set. A placed instance id reads that copy's own parts at every level. Where the copy's insides were not learned, the card says the parts are from the main component (not checked on this screen, or not checked on the copy inside this component). Variant is refused for an instance id. Each part shows fileKey and figmaNodeId, its code component from .resolve/code-map.json, or that there is no code link (never guessed), plus selector, module or standalone, import path, inputs and outputs when the map entry has a selector. A structured card over 12,000 characters is shown less deep, then fewer parts per level, and says what was cut. Ask a part by name for its own card. Status is current, retired (old code, and what to use instead), unconfirmed (a guess from the layer name), other-library, or not-found. Exact name or id only. An unknown name says it was not found and to call recommend. Markdown by default. Advanced surface. Do not Read graph.json.",
     inputSchema: {
       type: "object",
       properties: {
@@ -434,7 +448,33 @@ export const TOOLS: ToolDefinition[] = [
       required: ["name"],
     },
   },
-  HANDOFF_TOOL,
+  {
+    name: "get_handoff",
+    description:
+      "Developer handoff sheet for one or more designed screens (frames): recipe slots, each component placed on the screen with fileKey and figmaNodeId and its code from .resolve/code-map.json (unmapped when there is no entry; never guessed), selector, module, inputs and outputs, suggested inputs from Figma variant properties (Variant=Primary becomes variant=\"primary\") and a suggested template line, the parts inside each component, a PASS or FAIL line, approved decisions (who, when, why), and open questions. Never refuses: a retired component, a stale code link, a layer-name guess ('MCP metadata insufficient for component X. Use Figma REST or design_context.') or a missing component is listed under warnings, each with a next step to try. allowWeak makes a labelled draft (name-guess) with no warning; drafts are not for build. Over 40,000 characters of the structured card, parts are shown one level less deep at a time until it fits, and the card says how many parts are listed. Open questions and the summary counts always come from the full sheet. Markdown lists each part once, on its component, not again as a second parts table. A copy whose component is in no learned file is a not-found warning. A component from a library file that is not learned is other-library (no Figma id of this file, code unknown, not counted as unmapped). A not-found component is code unknown too. The card lists the other values of each Figma property (the placed one is left out). A recipe slot is placed, inside another component (the card names it), or missing. Placed and inside both count as covered. One copy fills one slot. A frame can be a pasted Figma link with node-id. Markdown by default. Advanced surface. Do not Read graph.json.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...RECORD_PROPERTY,
+        ...graphIdProperty,
+        frame: { type: "string", description: "Frame name, graph id, figma node id or fileKey:nodeId." },
+        frames: { type: "array", items: { type: "string" }, description: "Several frames for one handoff pack." },
+        allowWeak: { type: "boolean", description: "Draft: allow components known only from layer names (labelled name-guess) or missing from the learned files (labelled not-found). Retired components stay a warning." },
+        recipe: { type: "string", description: "Recipe id or intent to check the screen against. Default: matched from the screen name." },
+        depth: { type: "number", description: "Levels of parts per component, 1-3. Default 3. Any other value is clamped, and depthNote says so." },
+        answers: {
+          type: "object",
+          description: "Briefing answers. Shape and state answers are added to the parts, not only listed as a note. At most 3 answers.",
+          additionalProperties: true,
+        },
+        pack: { type: "string" },
+        product: { type: "string" },
+        journey: { type: "string" },
+        domain: { type: "string" },
+        ...screenContextProperties,
+      },
+    },
+  },
   ...SPEC_TOOLS,
   ...DECISION_TOOLS,
   {
@@ -470,7 +510,7 @@ const asString = (value: unknown, name: string): string => {
 };
 
 /** The workspace, usage, rules, and placeholders a recommend or brief reads. */
-const shared = (workspace: ReturnType<typeof recommendContextFromArgs>["bind"]["workspace"], pack?: { bindRules?: Parameters<typeof mergeBindRules>[1] }) => ({ workspace, dsck: readDsck(), bindRules: mergeBindRules(loadBindRulesSafe(), pack?.bindRules), placeholders: readPlaceholders() });
+const shared = (workspace: ReturnType<typeof recommendContextFromArgs>["bind"]["workspace"], pack?: { bindRules?: Parameters<typeof mergeBindRules>[1] }) => ({ workspace, sock: readSock(), bindRules: mergeBindRules(loadBindRulesSafe(), pack?.bindRules), placeholders: readPlaceholders() });
 function recommendContextFromArgs(args: Record<string, unknown>) {
   const bind = contextBindFromArgs(args);
   const pack = packForRecommend(bind);
@@ -485,7 +525,7 @@ function listedRecipes(args: Record<string, unknown>) {
       loadRecipes(),
       resolveGraph(graphId)?.index,
       contextBindFromArgs(args),
-      readDsck(),
+      readSock(),
       loadBindRulesSafe(),
       readPlaceholders(),
     ),
@@ -534,7 +574,7 @@ function contextBindFromArgs(args: Record<string, unknown>) {
 
 function specRanking(args: Record<string, unknown>) {
   const { bind, pack, context: resolved } = recommendContextFromArgs(args);
-  return { ...(resolved ? { context: resolved } : {}), workspace: bind.workspace, dsck: readDsck(), bindRules: mergeBindRules(loadBindRulesSafe(), pack?.bindRules), placeholders: readPlaceholders() };
+  return { ...(resolved ? { context: resolved } : {}), workspace: bind.workspace, sock: readSock(), bindRules: mergeBindRules(loadBindRulesSafe(), pack?.bindRules), placeholders: readPlaceholders() };
 }
 
 function context(args: Record<string, unknown>) {
@@ -560,8 +600,8 @@ function attachCardMeta(result: unknown, args: Record<string, unknown>): unknown
     fileKey &&
     (typeof args["lastModified"] === "string" || typeof args["version"] === "string")
   ) {
-    saveDsck(
-      applyFreshness(readDsck(), [
+    saveSock(
+      applyFreshness(readSock(), [
         {
           fileKey,
           lastModified: typeof args["lastModified"] === "string" ? args["lastModified"] : undefined,
@@ -570,11 +610,8 @@ function attachCardMeta(result: unknown, args: Record<string, unknown>): unknown
       ]),
     );
   }
-  const freshness = freshnessSummary(readDsck(), fileKey);
-  if (!freshness) return result;
-  // The page outline is for re-fetching a stale file. A fresh file gets a page count, so the candidates keep the budget.
-  const { outline, ...rest } = freshness;
-  return { ...result, freshness: freshness.stale || !outline?.length ? freshness : { ...rest, pages: outline.length } };
+  const freshness = freshnessSummary(readSock(), fileKey);
+  return freshness ? { ...result, freshness } : result;
 }
 
 function briefingAnswers(raw: unknown, index: ReturnType<typeof context>["index"]) {
@@ -595,13 +632,10 @@ function briefingAnswers(raw: unknown, index: ReturnType<typeof context>["index"
 }
 
 export function callTool(name: string, rawArgs: unknown): unknown {
-  const renamed = renamedTo(name);
-  if (renamed) return (warnDeprecated(name, renamed), { deprecation: deprecationNotice(name, renamed), ...(callTool(renamed, rawArgs) as object) });
   if (REMOVED_MCP_TOOLS.has(name)) {
     const instead = DEPRECATED_INSTEAD[name] ?? "the current tools";
     throw new ToolError(`Tool "${name}" was removed. Use ${instead}.`);
   }
-  if (name.startsWith("map_")) return withCost(runMapTool(name, (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>) as object);
   try {
     const aliased = callCodeMapAlias(name, rawArgs, (args) => context(args).index);
     if (aliased !== undefined) return aliased && typeof aliased === "object" && !Array.isArray(aliased) ? withCost(aliased) : aliased;
@@ -615,13 +649,12 @@ export function callTool(name: string, rawArgs: unknown): unknown {
     const mode = activeMode();
     const figmaTool = TOOLS.some((tool) => tool.name === name);
     if (figmaTool && !includesPack(mode, "figma")) throw new ToolError(`Tool "${name}" is in the Figma workflow, which is off (mode: ${mode}). Set mode to figma or both in .resolve/config.json, or RESOLVE_MODE.`);
-    if ((name === "ready" || CODE_TOOL_SET.has(name)) && !includesPack(mode, "code")) throw new ToolError(`Tool "${name}" is in the code workflow, which is off (mode: ${mode}). Set mode to code or both in .resolve/config.json, or RESOLVE_MODE.`);
-    throw new ToolError(name === "get_handoff" && !handoffEnabled() ? `${HANDOFF_OFF.warning} next: ${HANDOFF_OFF.next}` :
+    if (CODE_TOOL_SET.has(name) && !includesPack(mode, "code")) throw new ToolError(`Tool "${name}" is in the code workflow, which is off (mode: ${mode}). Set mode to code or both in .resolve/config.json, or RESOLVE_MODE.`);
+    throw new ToolError(
       `Tool "${name}" is not on the default MCP surface. Set RESOLVE_MCP_ADVANCED=1 to enable it. Agents cannot call advanced tools.`,
     );
   }
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
-  if (name === "ready") return withCost(runReadyTool(args));
   if (CODE_TOOL_SET.has(name)) {
     try {
       return runCodeTool(name, args, graphMasters);
@@ -667,11 +700,11 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
       }
     }
 
-    case "list_dsci":
+    case "list_soci":
       return {
-        proposals: listDsci(readDsck()),
-        pendingImprovements: readDsck().proposals.filter((row) => row.status === "pending").length,
-        hint: "DSCI never auto-applies. Approve with approve_proposal (confirmedBy) or CLI: resolve approve <id> --who <name>. Recipe updates write recipes.json; variant/deprecation record a decision only.",
+        proposals: listSoci(readSock()),
+        pendingImprovements: readSock().proposals.filter((row) => row.status === "pending").length,
+        hint: "SOCI never auto-applies. Approve with approve_proposal (confirmedBy) or CLI: resolve approve <id> --who <name>. Recipe updates write recipes.json; variant/deprecation record a decision only.",
       };
 
     case "approve_proposal":
@@ -684,7 +717,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
         const decided = runProposalDecision(proposalId, action, who, note);
         const hint =
           action === "reject"
-            ? "Proposal rejected. Audit line appended. DSCI never auto-applies."
+            ? "Proposal rejected. Audit line appended. SOCI never auto-applies."
             : decided.writesRecipes
               ? "Recipe overlay written atomically. Audit line appended. Figma was not edited."
               : decided.writesRules
@@ -703,7 +736,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
       return exampleCard(index, asString(args["name"] ?? args["id"] ?? args["query"], "name"), {
         ...(resolvedContext ? { context: resolvedContext } : {}),
         workspace: bind.workspace,
-        dsck: readDsck(),
+        sock: readSock(),
         placeholders: readPlaceholders(),
       });
     }
@@ -714,7 +747,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
       const { bind, pack, context: resolvedContext } = recommendContextFromArgs(args);
       const card = componentUsageCard(index, asString(args["name"] ?? args["query"], "name"), {
         budgetChars: budget,
-        dsck: readDsck(),
+        sock: readSock(),
         workspace: bind.workspace ?? readWorkspace(),
         placeholders: readPlaceholders(),
         bindRules: mergeBindRules(loadBindRulesSafe(), pack?.bindRules),
@@ -743,9 +776,6 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
       });
     }
 
-    case "configure":
-      return configureFromArgs(args);
-
     case "recommend": {
       const { index } = context(args);
       const budget = typeof args["budgetChars"] === "number" ? args["budgetChars"] : undefined;
@@ -753,7 +783,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
       const intent = briefingAnswers(args["answers"], index).intent(
         asString(args["intent"] ?? args["question"] ?? args["query"], "intent"),
       );
-      const screen = screenAskCard(intent, { dsck: readDsck(), index, recipes: loadRecipes() });
+      const screen = screenAskCard(intent, { sock: readSock(), index, recipes: loadRecipes() });
       if (screen) {
         recordGap(intent, screen);
         return screen;
@@ -805,7 +835,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
           rules: libraryRulesFromArgs(args),
           context: pack,
           bindRules: mergeBindRules(loadBindRulesSafe(), pack?.bindRules),
-          dsck: readDsck(),
+          sock: readSock(),
           workspace: bind.workspace ?? readWorkspace(),
           placeholders: readPlaceholders(),
           designContext: args["designContext"],
@@ -826,7 +856,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
         pack: typeof args["pack"] === "string" ? args["pack"] : undefined,
         domain: typeof args["domain"] === "string" ? args["domain"] : undefined,
       });
-      return withPendingImprovements(result, readDsck());
+      return withPendingImprovements(result, readSock());
     }
 
     case "list_recipes":
@@ -846,11 +876,11 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
       if (compose && process.env["RESOLVE_MCP_ADVANCED"] === "1") {
         const { index } = context(args);
         const answerParts = briefingAnswers(args["answers"], index).parts;
-        const input = { request: query, answerParts, index, recipes, bind: contextBindFromArgs(args), dsck: readDsck(), bindRules: loadBindRulesSafe(), placeholders: readPlaceholders() };
+        const input = { request: query, answerParts, index, recipes, bind: contextBindFromArgs(args), sock: readSock(), bindRules: loadBindRulesSafe(), placeholders: readPlaceholders() };
         return capRecipePayload(runCompose(input, args["propose"] === true));
       }
-      const screen = screenAskCard(query, { dsck: readDsck(), index: resolveGraph(graphId)?.index, recipes });
-      if (screen) return withPendingImprovements(screen, readDsck());
+      const screen = screenAskCard(query, { sock: readSock(), index: resolveGraph(graphId)?.index, recipes });
+      if (screen) return withPendingImprovements(screen, readSock());
       const ranked = rankRecipes(recipes, query);
       const card = recipeCard(
         recipes,
@@ -858,7 +888,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
         resolveGraph(graphId)?.index,
         extra,
         contextBindFromArgs(args),
-        readDsck(),
+        readSock(),
         loadBindRulesSafe(),
         readPlaceholders(),
       );
@@ -866,7 +896,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
       const note = compose ? { compose: "Composing needs the advanced surface (RESOLVE_MCP_ADVANCED=1)." } : {};
       return withPendingImprovements(
         capRecipePayload({ ...card, ...(also.length ? { also } : {}), ...note }),
-        readDsck(),
+        readSock(),
       );
     }
 
@@ -900,7 +930,7 @@ function dispatchTool(name: string, args: Record<string, unknown>): unknown {
           recipes: loadRecipes(),
           ...(pack ? { context: pack } : {}),
           bindRules: mergeBindRules(loadBindRulesSafe(), pack?.bindRules),
-          dsck: readDsck(),
+          sock: readSock(),
           workspace: bind.workspace ?? readWorkspace(),
           placeholders: readPlaceholders(),
           rules: libraryRulesFromArgs(args),

@@ -1,7 +1,7 @@
 {
   "name": "resolve",
   "displayName": "Resolve",
-  "version": "0.2.0",
+  "version": "0.1.3",
   "description": "Asks Resolve before any Figma screen or coded HTML prototype is built, and uses only real components. One engine, two workflows: Figma and code.",
   "logo": "docs/assets/resolve-icon.png",
   "author": {
@@ -9,7 +9,7 @@
   },
   "homepage": "https://github.com/TANISHQBAFNA/resolve",
   "repository": "https://github.com/TANISHQBAFNA/resolve",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "keywords": [
     "design-system",
     "figma",

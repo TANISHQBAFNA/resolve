@@ -10,11 +10,6 @@ export const RULES_LOAD_FAILURE: LiveFailure = {
   next: "Reload the page. If it still fails, run npm run resolve -- rules in this project.",
 };
 
-export const SCOREBOARD_LOAD_FAILURE: LiveFailure = {
-  message: "Could not load the scoreboard.",
-  next: "Run npm run resolve -- score phrases in this project, then reload the page.",
-};
-
 export const LIBRARY_LOAD_NEXT =
   "Check the Figma link and the token, then try Load Figma again. An example library is not shown in place of this result.";
 

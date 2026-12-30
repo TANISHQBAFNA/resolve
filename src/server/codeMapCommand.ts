@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { scanAngularPackage } from "@/adapters/angular";
 import { isRetired } from "@/core/rules/retired";
-import { formatCodeMapReport } from "@/core/codeMap/codeMap";
+import { formatCodeMapReport } from "@/core/query/codeMap";
 import {
   codeMapFromCsv,
   codeMapJson,
@@ -11,12 +11,11 @@ import {
   mergeCodeMap,
   readCodeMapDocument,
   reviewEntries,
-} from "@/core/codeMap/codeMapCsv";
-import { formatPackageDraft, formatReviewDrafts } from "@/core/verify/draftScore";
-import { mergeSuggestions, suggestionEntries, suggestPairs } from "@/core/codeMap/codeMapSuggest";
-import { overlayFile } from "@/core/read/overlayFile";
-import { codeMapCard, libraryCodeTargets } from "@/core/recommend/replacements";
-import type { GraphIndex } from "@/core/read/GraphIndex";
+} from "@/core/query/codeMapCsv";
+import { mergeSuggestions, suggestionEntries, suggestPairs } from "@/core/query/codeMapSuggest";
+import { overlayFile } from "@/core/query/overlayFile";
+import { codeMapCard, libraryCodeTargets } from "@/core/query/replacements";
+import type { GraphIndex } from "@/core/query/GraphIndex";
 import { flag, printJson, requireGraph } from "./cliArgs";
 import { isRecord } from "./isRecord";
 import { storeRoot } from "./store";
@@ -95,11 +94,7 @@ function scan(args: string[]): void {
 
 export function preparedSuggestions(packageOrPath: string, index: ReturnType<typeof requireGraph>["index"]) {
   const inventory = scanAngularPackage(resolve(packageOrPath));
-  const root = resolve(packageOrPath);
-  const pairs = suggestPairs(index, inventory, libraryCodeTargets(index), { retired: (node) => isRetired(index, node) }).map((pair) => ({
-    ...pair,
-    draft: formatPackageDraft(pair, inventory, index, root),
-  }));
+  const pairs = suggestPairs(index, inventory, libraryCodeTargets(index), { retired: (node) => isRetired(index, node) });
   return { inventory, pairs };
 }
 
@@ -133,7 +128,7 @@ function suggest(args: string[]): void {
     printJson({ packageName: inventory.packageName, packageVersion: inventory.packageVersion, suggestions: pairs });
     return;
   }
-  const lines = pairs.map((pair) => `${pair.name} -> ${pair.component} (${pair.relation}, ${pair.status}) ${pair.because}\n${pair.draft.split("\n").map((line) => `  ${line}`).join("\n")}`);
+  const lines = pairs.map((pair) => `${pair.name} -> ${pair.component} (${pair.relation}, ${pair.status}) ${pair.because}`);
   process.stdout.write(
     lines.length
       ? `Suggested ${pairs.length} (none of these are mapped):\n${lines.join("\n")}\n`
@@ -215,8 +210,7 @@ function review(args: string[]): void {
   if (existsSync(out) && !args.includes("--force")) throw new Error(`${out} already exists. Add --force to replace it.`);
   writeFileSync(out, entriesToCsv(previous.entries));
   const pending = previous.entries.filter((entry) => isRecord(entry) && (entry["status"] === "suggested" || entry["status"] === "partial")).length;
-  const drafts = formatReviewDrafts(previous.entries);
   process.stdout.write(
-    `Wrote ${out}. ${pending} suggestion${pending === 1 ? "" : "s"} to accept or fix. Set status to mapped on the rows you confirm, then run: resolve code-map review --import ${out}\nA blank status stays suggested. Entries the CSV leaves out are kept.\n${drafts ? `${drafts}\n` : ""}`,
+    `Wrote ${out}. ${pending} suggestion${pending === 1 ? "" : "s"} to accept or fix. Set status to mapped on the rows you confirm, then run: resolve code-map review --import ${out}\nA blank status stays suggested. Entries the CSV leaves out are kept.\n`,
   );
 }
