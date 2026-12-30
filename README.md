@@ -1,6 +1,6 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/resolve-logo-dark.svg"><img src="docs/assets/resolve-logo.svg" alt="Resolve" width="240"></picture></p>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/v5/hero-dark.svg"><img src="docs/assets/v5/hero-light.svg" alt="Resolve 0.3.0, for Claude Code and Cursor. The right part. Every screen. Your AI asks Resolve which real components to use, in Figma or in code, builds the screen with them, then checks it. Resolve only reads. It reads the Figma library, the coded components, or the MDIL knowledge layer, and the AI builds a checked Figma screen or HTML prototype." width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/v6/hero-dark.svg"><img src="docs/assets/v6/hero-light.svg" alt="Resolve 0.3.0, for Claude Code and Cursor. The right part. Every screen. Your AI asks Resolve which real components to use, in Figma or in code, builds the screen with them, then checks it. Resolve only reads. It reads the Figma library, the coded components, or the MDIL knowledge layer, and the AI builds a checked Figma screen or HTML prototype." width="100%"></picture>
 
 <p align="center"><a href="#quick-start"><b>Quick start</b></a> · <a href="#install">Install</a> · <a href="INSTALL-FOR-AI.md">Install for AI</a> · <a href="docs/REFERENCE.md">Full reference</a></p>
 
