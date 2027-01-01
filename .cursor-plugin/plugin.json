@@ -3,7 +3,7 @@
   "displayName": "Resolve",
   "version": "0.3.0",
   "description": "Asks Resolve before any Figma screen or coded HTML prototype is built, and uses only real components. One engine, two workflows: Figma and code.",
-  "logo": "docs/assets/resolve-icon.png",
+  "logo": "docs/assets/brand/resolve-icon-512.png",
   "author": {
     "name": "Tanishk"
   },
